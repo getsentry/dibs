@@ -4,7 +4,7 @@ import type { Env, Person } from "./env.ts";
 import type { Limit } from "./host.ts";
 import { withKnownApps } from "./known_apps.ts";
 import { message } from "./pages.ts";
-import { authorize, board, boardData, comeBack, deleteMessage, guests, home, join, leave, messages, removeApp, signOutPage, viewSignIn } from "./sign_in.ts";
+import { authorize, board, boardData, comeBack, deleteMessage, guests, home, join, leave, logo, messages, removeApp, signOutPage, viewSignIn } from "./sign_in.ts";
 import { networkOf, repositoryName } from "./text.ts";
 import { serveTools } from "./tools.ts";
 import { receiveWebhook } from "./webhook.ts";
@@ -45,6 +45,7 @@ const pages = (publicUrl: string) => ({
     if (pathname === "/callback" && request.method === "GET") return comeBack(request, env);
     if (pathname === "/sign-out") return signOutPage(request, env);
     if (pathname === "/" && request.method === "GET") return home(request, env);
+    if (pathname === "/logo" && request.method === "GET") return logo(request, env);
     if (pathname === "/sign-in" && request.method === "GET") return viewSignIn(request, env);
     if (pathname === "/apps" && request.method === "POST") return removeApp(request, env);
     if (pathname === "/leave" && request.method === "POST") return leave(request, env);
@@ -110,7 +111,7 @@ const knowingApps = (env: Env): Env => ({ ...env, OAUTH_KV: withKnownApps(env.OA
 
 const isForApps = (pathname: string) => pathname === "/mcp" || pathname.startsWith("/mcp/");
 const limitOf = (pathname: string): Limit =>
-  isForApps(pathname) ? "networks" : pathname === "/register" ? "registrations" : pathname.endsWith("/board.json") ? "viewers" : "strangers";
+  isForApps(pathname) ? "networks" : pathname === "/register" ? "registrations" : pathname === "/logo" || pathname.endsWith("/board.json") ? "viewers" : "strangers";
 
 function tooMany(limit: Limit): Response {
   console.warn("too_many_requests", limit);

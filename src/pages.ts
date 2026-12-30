@@ -1,11 +1,12 @@
 import type { ConsentDescription } from "@cloudflare/workers-oauth-provider";
 import type { Project } from "./projects.ts";
 import type { ListedMessage } from "./board.ts";
+import { letterOf } from "./logo.ts";
 import { oneLine } from "./text.ts";
 import type { BoardView } from "./view.ts";
 
 const POLICY = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'";
-const BOARD_POLICY = `${POLICY}; script-src 'self'; connect-src 'self'; form-action 'self'`;
+const BOARD_POLICY = `${POLICY.replace("img-src 'self'", "img-src 'self' https://avatars.githubusercontent.com")}; script-src 'self'; connect-src 'self'; form-action 'self'`;
 const MARK =
   '<svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M2 6 V4 a4 4 0 0 1 4 -4 h4 a4 4 0 0 1 4 4 v2 a3 3 0 0 0 -3 3 H5 a3 3 0 0 0 -3 -3 Z M4.55 4 a0.65 0.65 0 0 0 0 1.3 h0.15 a1.05 1.05 0 0 0 2 0 h0.15 a0.65 0.65 0 0 0 0 -1.3 Z M9.15 4 a0.65 0.65 0 0 0 0 1.3 h0.15 a1.05 1.05 0 0 0 2 0 h0.15 a0.65 0.65 0 0 0 0 -1.3 Z"/><path d="M0 9.25 a1.75 1.75 0 0 1 3.5 0 V10 a1 1 0 0 0 1 1 h7 a1 1 0 0 0 1 -1 v-0.75 a1.75 1.75 0 0 1 3.5 0 V11 a3 3 0 0 1 -2 2.83 v1.67 q0 0.5 -0.5 0.5 h-2 q-0.5 0 -0.5 -0.5 V14 H5 v1.5 q0 0.5 -0.5 0.5 h-2 q-0.5 0 -0.5 -0.5 v-1.67 A3 3 0 0 1 0 11 Z"/></svg>';
 
@@ -36,6 +37,8 @@ export const nameOf = (repository: string) => {
   return `${escape(owner)}<span>/</span><strong>${escape(name)}</strong>`;
 };
 
+const logoOf = (id: number) => `<img class="logo" src="/logo?of=${id}" alt="" width="24" height="24">`;
+
 export function page(title: string, body: string, status = 200, headers = new Headers(), login?: string): Response {
   return html(
     `${title} · dibs`,
@@ -45,11 +48,11 @@ export function page(title: string, body: string, status = 200, headers = new He
   );
 }
 
-export function boardPage(view: BoardView): Response {
+export function boardPage(view: BoardView, id: number): Response {
   const invite = view.you.canInvite ? `<a href="/${escape(view.repository)}/guests">Guests</a>` : "";
   return html(
     `${view.repository} · dibs`,
-    `<header><div class="wrap">${brand}<div class="repo">${nameOf(view.repository)}</div>
+    `<header><div class="wrap">${brand}<div class="repo">${logoOf(id)}${nameOf(view.repository)}</div>
      <span class="live" id="live" role="status">Live</span>
      ${account(view.you.login, `<a href="/">Projects</a>${invite}`)}</div></header>
      <main class="wrap" id="board"><noscript>This page needs JavaScript.</noscript></main>
@@ -61,9 +64,9 @@ export function boardPage(view: BoardView): Response {
   );
 }
 
-const describeProject = ({ name, people, agents }: Project) => {
+const describeProject = ({ id, name, people, agents }: Project) => {
   const now = agents ? `<span class="live">${agents} working</span><small>${escape((people ?? []).slice(0, 5).join(", "))}</small>` : agents === 0 ? "<small>Nobody right now</small>" : "";
-  return `<li><a href="/${escape(name)}"><span class="repo">${nameOf(name)}</span>${now}</a></li>`;
+  return `<li><a href="/${escape(name)}">${agents === undefined ? letterOf(name) : logoOf(id)}<span class="repo">${nameOf(name)}</span>${now}</a></li>`;
 };
 
 export function homePage(home: { login: string; projects: Project[]; hidden: number; installUrl: string; toolsUrl: string; apps: { id: string; name: string; since: number; place: string | undefined }[]; hasMoreApps: boolean; contactUrl: string | undefined }): Response {

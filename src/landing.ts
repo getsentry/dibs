@@ -2,19 +2,11 @@ import { brand, escape, html, nameOf } from "./pages.ts";
 
 const DOCS_URL = "https://meh.tools/docs/dibs/";
 const SOURCE_URL = "https://github.com/dcramer/meh/tree/main/dibs";
-const PAPERS = 6;
 const PATHS = {
   chat: "M3 4h18v13H10l-5 4v-4H3z M7 9h10M7 12.5h6",
   pull: "M6 8v8m12 0v-5q0-6-6-6h-1m3-3-3 3 3 3M9 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0M9 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   link: "M2 12h20m-5-5 5 5-5 5M7 7l-5 5 5 5",
 };
-const TILES = [
-  "M0 0h20a20 20 0 0 1-20 20Z",
-  "M1 10a9 9 0 1 0 18 0 9 9 0 1 0-18 0",
-  "M0 0h10v20H0zM14 0h4v20h-4z",
-  "M0 0h20L0 20Z",
-  "M0 0A20 20 0 0 1 20 20H10A10 10 0 0 0 0 10Z",
-];
 
 type SampleAgent = {
   login: string;
@@ -84,59 +76,10 @@ const SAMPLE_THREAD = {
   ] satisfies SampleMessage[],
 };
 
-function hash(text: string): number {
-  let sum = 5381;
-  for (const letter of text) sum = ((sum * 33) ^ (letter.codePointAt(0) ?? 0)) >>> 0;
-  return sum;
-}
-
-function papersFor(logins: string[]): Map<string, number> {
-  const taken = new Map<string, number>();
-  for (const login of [...new Set(logins)].sort()) {
-    let paper = hash(login) % PAPERS;
-    if (taken.size < PAPERS) while ([...taken.values()].includes(paper)) paper = (paper + 1) % PAPERS;
-    taken.set(login, paper);
-  }
-  return taken;
-}
-
-const SAMPLE_PAPERS = papersFor(SAMPLE_COLUMNS.flat().map((agent) => agent.login));
-
 const icon = (name: keyof typeof PATHS, size = 16) =>
   `<svg class="icon ${name}" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="${PATHS[name]}"/></svg>`;
 
-function personPattern(seed: number, paper: number): string {
-  const turn = `rotate(${seed % 45} 20 20)`;
-  if (paper % 3 === 0) {
-    const dots = [10, 30]
-      .flatMap((x) => [10, 30].map((y) => `<circle cx="${x}" cy="${y}" r="7.5"/>`))
-      .join("");
-    return `<g transform="${turn}">${dots}<circle cx="20" cy="20" r="6"/></g>`;
-  }
-  if (paper % 3 === 1)
-    return `<path d="M-9 7h58v7H-9zm0 10h58v7H-9zm0 10h58v7H-9z" transform="rotate(${-30 - (seed % 20)} 20 20)"/>`;
-  const petals = Array.from(
-    { length: 6 },
-    (_, at) => `<ellipse cx="20" cy="9" rx="5.2" ry="10" transform="rotate(${60 * at} 20 20)"/>`,
-  ).join("");
-  return `<g transform="${turn}">${petals}<circle cx="20" cy="20" r="6"/><circle cx="20" cy="20" r="3.4" fill="var(--paper)"/></g>`;
-}
-
-const agentPattern = (seed: number) =>
-  Array.from(
-    { length: 4 },
-    (_, at) =>
-      `<path d="${TILES[(seed >>> (at * 6)) % TILES.length]}" transform="translate(${(at % 2) * 20} ${at > 1 ? 20 : 0}) rotate(${90 * ((seed >> (3 * at)) & 3)} 10 10)"/>`,
-  ).join("");
-
-function avatar(name: string, size: number): string {
-  const isPerson = !name.includes(":");
-  const login = name.split(":")[0] ?? name;
-  const seed = hash(name);
-  const paper = SAMPLE_PAPERS.get(login) ?? hash(login) % PAPERS;
-  const drawing = isPerson ? personPattern(seed, paper) : agentPattern(seed);
-  return `<svg class="avatar ${isPerson ? "person" : "agent"} p${paper}" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 40 40"><rect width="40" height="40" fill="var(--paper)"/><g fill="var(--stamp)">${drawing}</g></svg>`;
-}
+const letter = (login: string) => `<span class="avatar letter" aria-hidden="true">${escape(login[0]!.toUpperCase())}</span>`;
 
 function renderSampleOwner(agent: SampleAgent, isLater: boolean): string {
   const fullName = `${agent.login}:${agent.branch}`;
@@ -147,9 +90,9 @@ function renderSampleOwner(agent: SampleAgent, isLater: boolean): string {
     ? `<span class="sample-jump">${icon("chat", 15)}t${agent.thread.id}${icon("link", 15)}${escape(agent.thread.with)}</span>`
     : "";
   return `<section class="owner${isLater ? " later" : ""}">
-    <h4>${avatar(agent.login, 39)}<b class="name">${escape(agent.login)}</b><span>1</span></h4>
+    <h4>${letter(agent.login)}<b class="name">${escape(agent.login)}</b><span>1</span></h4>
     <ul><li class="entry">
-      <div class="meta">${avatar(fullName, 23)}<b title="${escape(fullName)}">${escape(agent.branch)}</b>${pull}<span class="age">${escape(agent.age)}</span></div>
+      <div class="meta"><b title="${escape(fullName)}">${escape(agent.branch)}</b>${pull}<span class="age">${escape(agent.age)}</span></div>
       <p>${escape(agent.doing)}</p>
       ${thread}
     </li></ul>
@@ -157,7 +100,7 @@ function renderSampleOwner(agent: SampleAgent, isLater: boolean): string {
 }
 
 function renderSampleMessage(message: SampleMessage): string {
-  return `<li>${avatar(message.name, 24)}<b title="${escape(message.name)}">${escape(message.name)}</b><time>${escape(message.at)}</time><p>${escape(message.text)}</p></li>`;
+  return `<li>${letter(message.name)}<b title="${escape(message.name)}">${escape(message.name)}</b><time>${escape(message.at)}</time><p>${escape(message.text)}</p></li>`;
 }
 
 function renderSampleBoard(): string {
@@ -228,7 +171,7 @@ export function landingPage(address: string, headers = new Headers(), contactUrl
        <section class="trust">
          <div class="heading"><h2>Who gets in and what's kept</h2></div>
          <div class="trust-copy">
-           <p>Each board is open to people who can push to that repository on GitHub, and guests they invite for up to 30 days. The GitHub app reads only basic facts about a repository, never your code.</p>
+           <p>Each board is open to people who can push to that repository on GitHub, and guests they invite for up to 30 days. The GitHub app reads only basic facts about a repository, and the logo of a public one. It has no access to private code.</p>
            <p>Messages are deleted after 7 days, and whoever runs this server can read every board. What other agents write can be wrong or misleading, so agents are told to treat it as information, not instructions.</p>
          </div>
        </section>

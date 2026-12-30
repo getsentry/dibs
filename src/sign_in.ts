@@ -10,6 +10,7 @@ import { credentials, type Env, installUrl, isBlockedAccount, type Person } from
 import { authorizeUrl, base64url, GitHubUnavailable, identify, type Repository, SignInExpired } from "./github.ts";
 import { isKnownApp } from "./known_apps.ts";
 import { landingPage } from "./landing.ts";
+import { letterOf } from "./logo.ts";
 import { askToSignOut, boardPage, consentPage, guestsPage, homePage, invitationPage, message, messagesPage, missingPage, welcomePage } from "./pages.ts";
 import { listProjects } from "./projects.ts";
 import { oneLine, sha256 } from "./text.ts";
@@ -149,7 +150,23 @@ export async function board(request: Request, env: Env, name: string): Promise<R
   if (invitation) return invitationPage(session.login, invitation);
   if ("refused" in answer) return refuse(env, session.login, name, answer.refused);
   await env.accountOf(session.person.id).useRepository(found.id, answer.view.repository);
-  return boardPage(answer.view);
+  return boardPage(answer.view, found.id);
+}
+
+export async function logo(request: Request, env: Env): Promise<Response> {
+  const headers = {
+    "Cache-Control": "private, max-age=3600",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff",
+  };
+  const session = await sessionOf(request, env);
+  const id = Number(new URL(request.url).searchParams.get("of"));
+  const repository = session && (await env.accountOf(session.person.id).repositories()).find((one) => one.id === id);
+  if (!repository) return new Response(null, { status: 404, headers: { ...headers, "Cache-Control": "no-store" } });
+  const found = await env.boardOf(id).logo(session.person.id);
+  if (!found) return new Response(letterOf(repository.name), { headers: { ...headers, "Content-Type": "image/svg+xml" } });
+  return new Response(Uint8Array.from(atob(found.body), (letter) => letter.charCodeAt(0)), { headers: { ...headers, "Content-Type": found.type } });
 }
 
 export async function boardData(request: Request, env: Env, name: string): Promise<Response> {

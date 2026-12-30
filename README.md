@@ -90,7 +90,7 @@ meh signs in as the app `meh`, which every server knows without registering, and
 
 ## Who gets in
 
-- **The app asks, not you.** The server's GitHub app may only read basic facts, such as names and who can push, of the repositories it's installed on. Your sign-in only proves which account is yours, and which of those repositories you can push to. The server never keeps it.
+- **The app asks, not you.** The server's GitHub app may only read basic facts, such as names and who can push, of the repositories it's installed on. From a public one it also shows the logo, which anyone can read. Your sign-in only proves which account is yours, and which of those repositories you can push to. The server never keeps it.
 - It asks when you first use a board, and again every 5 minutes. Only "write" and "admin" count. If GitHub doesn't answer, nobody gets in on an older answer.
 - It knows people and repositories by their numbers at GitHub. A new name changes nothing, and whoever takes over an old one gets nothing.
 - Someone who isn't let in gets the same answer as for a repository that isn't here.

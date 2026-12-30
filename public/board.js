@@ -3,7 +3,6 @@ const QUIET_REFRESH_MS = 15_000;
 const QUIET_AFTER_MS = 120_000;
 const RETRY_MS = 20_000;
 const AGES_MS = 15_000;
-const PAPERS = 6;
 
 const board = document.querySelector("#board");
 const live = document.querySelector("#live");
@@ -24,13 +23,6 @@ const PATHS = {
   down: "m6 9 6 6 6-6",
   link: "M2 12h20m-5-5 5 5-5 5M7 7l-5 5 5 5",
 };
-const TILES = [
-  "M0 0h20a20 20 0 0 1-20 20Z",
-  "M1 10a9 9 0 1 0 18 0 9 9 0 1 0-18 0",
-  "M0 0h10v20H0zM14 0h4v20h-4z",
-  "M0 0h20L0 20Z",
-  "M0 0A20 20 0 0 1 20 20H10A10 10 0 0 0 0 10Z",
-];
 
 function make(tag, attributes = {}, ...children) {
   const element = document.createElement(tag);
@@ -53,56 +45,11 @@ const icon = (name, size = 16) =>
     draw("path", { d: PATHS[name] }),
   );
 
-function hash(text) {
-  let sum = 5381;
-  for (const letter of text) sum = ((sum * 33) ^ letter.codePointAt(0)) >>> 0;
-  return sum;
-}
-
-function papersFor(logins) {
-  const taken = new Map();
-  for (const login of [...new Set(logins)].sort()) {
-    let paper = hash(login) % PAPERS;
-    if (taken.size < PAPERS) while ([...taken.values()].includes(paper)) paper = (paper + 1) % PAPERS;
-    taken.set(login, paper);
-  }
-  return taken;
-}
-
-let papers = new Map();
 const loginOf = (name) => name.split(":")[0];
 const labelOf = (name) => name.slice(name.indexOf(":") + 1);
 
-function avatar(name, size) {
-  const isPerson = !name.includes(":");
-  const seed = hash(name);
-  const paper = papers.get(loginOf(name)) ?? hash(loginOf(name)) % PAPERS;
-  return draw(
-    "svg",
-    { class: `avatar ${isPerson ? "person" : "agent"} p${paper}`, "aria-hidden": "true", width: size, height: size, viewBox: "0 0 40 40" },
-    draw("rect", { width: 40, height: 40, fill: "var(--paper)" }),
-    draw("g", { fill: "var(--stamp)" }, ...(isPerson ? personPattern(seed, paper) : agentPattern(seed))),
-  );
-}
-
-function personPattern(seed, paper) {
-  const turn = { transform: `rotate(${seed % 45} 20 20)` };
-  if (paper % 3 === 0) {
-    const dots = [10, 30].flatMap((x) => [10, 30].map((y) => draw("circle", { cx: x, cy: y, r: 7.5 })));
-    return [draw("g", turn, ...dots, draw("circle", { cx: 20, cy: 20, r: 6 }))];
-  }
-  if (paper % 3 === 1) return [draw("path", { d: "M-9 7h58v7H-9zm0 10h58v7H-9zm0 10h58v7H-9z", transform: `rotate(${-30 - (seed % 20)} 20 20)` })];
-  const petals = Array.from({ length: 6 }, (_, at) => draw("ellipse", { cx: 20, cy: 9, rx: 5.2, ry: 10, transform: `rotate(${60 * at} 20 20)` }));
-  return [draw("g", turn, ...petals, draw("circle", { cx: 20, cy: 20, r: 6 }), draw("circle", { cx: 20, cy: 20, r: 3.4, fill: "var(--paper)" }))];
-}
-
-const agentPattern = (seed) =>
-  Array.from({ length: 4 }, (_, at) =>
-    draw("path", {
-      d: TILES[(seed >>> (at * 6)) % TILES.length],
-      transform: `translate(${(at % 2) * 20} ${at > 1 ? 20 : 0}) rotate(${90 * ((seed >> (3 * at)) & 3)} 10 10)`,
-    }),
-  );
+const avatar = (person, size) =>
+  make("img", { class: "avatar", src: `https://avatars.githubusercontent.com/u/${person}?s=${size * 2}`, alt: "", width: size, height: size, decoding: "sync" });
 
 function age(at) {
   const minutes = Math.max(0, Math.floor((Date.now() - at) / 60_000));
@@ -153,7 +100,6 @@ function entry(agent) {
     make(
       "div",
       { class: "meta" },
-      avatar(agent.name, 23),
       make("b", { title: agent.name }, labelOf(agent.name)),
       agent.pullRequest !== null && make("span", { class: "ref" }, icon("pull", 13), `#${agent.pullRequest}`),
       ageMark(agent.at),
@@ -177,7 +123,7 @@ function owner(agents, order) {
   const section = make(
     "section",
     { class: `owner${order ? " later" : ""}` },
-    make("h2", {}, avatar(login, 39), make("b", { class: "name" }, login), tag && make("small", {}, tag), make("span", { "aria-label": `${agents.length} working` }, String(agents.length))),
+    make("h2", {}, avatar(person, 39), make("b", { class: "name" }, login), tag && make("small", {}, tag), make("span", { "aria-label": `${agents.length} working` }, String(agents.length))),
     make("ul", {}, agents.map(entry)),
   );
   section.style.order = order;
@@ -230,14 +176,14 @@ function exchange(thread) {
       make("span", {}, thread.about || "Everyone"),
       clockMark(last.at),
       icon("down"),
-      open !== thread.id && make("span", { class: "preview" }, avatar(last.name, 16), make("span", {}, last.text)),
+      open !== thread.id && make("span", { class: "preview" }, avatar(last.person, 16), make("span", {}, last.text)),
     ),
     open === thread.id &&
       make(
         "section",
         { id: `thread-${thread.id}`, class: "conversation", "aria-label": `Thread t${thread.id}`, tabindex: "-1", "data-key": `messages-${thread.id}` },
         missing > 0 && make("p", { class: "earlier" }, make("a", { href: `/${view.repository}/messages?thread=${thread.id}`, "data-key": `earlier-${thread.id}` }, `Show ${missing} earlier ${missing === 1 ? "message" : "messages"}`)),
-        make("ol", {}, thread.messages.map((message) => make("li", {}, avatar(message.name, 24), make("b", { title: message.name }, message.name), clockMark(message.at), make("p", {}, message.text), message.canDelete && deleteForm(message)))),
+        make("ol", {}, thread.messages.map((message) => make("li", {}, avatar(message.person, 24), make("b", { title: message.name }, message.name), clockMark(message.at), make("p", {}, message.text), message.canDelete && deleteForm(message)))),
       ),
   );
 }
@@ -295,10 +241,9 @@ const pulls = () =>
   );
 
 function render() {
-  papers = papersFor([view.you.login, ...view.agents.map((agent) => agent.login), ...view.threads.flatMap((thread) => thread.messages.map((message) => loginOf(message.name)))]);
   const key = document.activeElement?.closest?.("[data-key]")?.dataset.key;
   board.replaceChildren(make("div", { class: "upper" }, workingNow(), threads()), make("div", { class: "history" }, landed(), pulls()));
-  document.querySelector("#you").replaceChildren(avatar(view.you.login, 21), view.you.login);
+  document.querySelector("#you").replaceChildren(avatar(view.you.id, 21), view.you.login);
   if (key) board.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
 }
 

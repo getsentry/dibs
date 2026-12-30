@@ -304,3 +304,10 @@ it.skipIf(process.env.DIBS_HOST === "postgres")("reads the messages once for man
   await agent.call("say", { branch: "main", text: "Second" });
   expect(await (await get(browser, "/acme/rocket/board.json")).text()).toContain('"text":"Second"');
 });
+
+it("shows people's GitHub pictures on the board, and lets no other page load from elsewhere", async () => {
+  const { browser } = await opened(ada);
+  const policyOf = async (path: string) => (await get(browser, path)).headers.get("Content-Security-Policy");
+  expect(await policyOf(BOARD)).toContain("img-src 'self' https://avatars.githubusercontent.com;");
+  expect(await policyOf("/")).toContain("img-src 'self';");
+});

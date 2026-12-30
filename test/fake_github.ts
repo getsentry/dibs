@@ -27,6 +27,7 @@ export class FakeGitHub {
   authorizations: URL[] = [];
   commits: unknown[] = [];
   pulls: any[] = [];
+  files: Record<string, Buffer | string> = {};
 
   account(id: number, login: string, canPush: boolean): Account {
     const account = { id, login, canPush, type: "User" };
@@ -133,6 +134,10 @@ export class FakeGitHub {
     if (this.isActivityDown) return json({}, 503);
     if (rest === "/commits") return json(this.commits);
     if (rest === "/pulls") return json(this.pulls);
+    const files = Object.entries(this.files);
+    if (rest === "/git/trees/HEAD") return json({ tree: files.map(([path, body], at) => ({ path, mode: "100644", type: "blob", sha: `sha${at}`, size: Buffer.byteLength(body) })) });
+    const file = files[Number(/^\/git\/blobs\/sha(\d+)$/.exec(rest)?.[1])];
+    if (file) return json({ encoding: "base64", content: Buffer.from(file[1]).toString("base64").replace(/(.{60})/g, "$1\n") });
     const number = /^\/pulls\/(\d+)$/.exec(rest)?.[1];
     const pull = this.pulls.find((pull) => pull.number === Number(number));
     return pull ? json(pull) : json({}, 404);

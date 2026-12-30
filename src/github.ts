@@ -7,6 +7,7 @@ const DESCRIBED_MS = 60_000;
 const PAGE = 100;
 const MOST_INSTALLATIONS = 12;
 const MOST_PAGES = 3;
+const LARGEST_ANSWER = 12_000_000;
 const INSIDERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 export class SignInExpired extends Error {}
@@ -40,6 +41,12 @@ export interface Commit {
   name: string;
   subject: string;
   at: number;
+}
+
+export interface File {
+  path: string;
+  sha: string;
+  size: number;
 }
 
 export interface PullRequest {
@@ -213,6 +220,17 @@ export class RepositoryApp {
     return found ? asPullRequest(found) : null;
   }
 
+  async listFiles(): Promise<File[]> {
+    const found = (await this.get(`/repositories/${this.id}/git/trees/HEAD?recursive=1`)) as { tree?: any[] } | null;
+    return (found?.tree ?? []).filter(({ type, mode }) => type === "blob" && mode !== "120000").map(({ path, sha, size }) => ({ path: String(path), sha: String(sha), size: Number(size) }));
+  }
+
+  async readFile({ sha }: File): Promise<Uint8Array | null> {
+    const found = (await this.get(`/repositories/${this.id}/git/blobs/${encodeURIComponent(sha)}`)) as { content?: unknown; encoding?: unknown } | null;
+    if (typeof found?.content !== "string" || found.encoding !== "base64") return null;
+    return Uint8Array.from(atob(found.content.replace(/\s/g, "")), (letter) => letter.charCodeAt(0));
+  }
+
   private async get(path: string): Promise<unknown> {
     const first = await call(path, `Bearer ${await this.connect()}`);
     if (first.status !== 401 && (first.status !== 403 || isRateLimited(first))) return read(first);
@@ -296,9 +314,23 @@ const isRateLimited = (response: Response) => response.headers.has("Retry-After"
 async function read(response: Response): Promise<unknown> {
   if (response.status === 404) return null;
   if (!response.ok) throw new GitHubUnavailable(`GitHub answered ${response.status}`);
-  return await response.json().catch(() => {
+  try {
+    return JSON.parse(await readWithin(response, LARGEST_ANSWER));
+  } catch {
     throw new GitHubUnavailable("GitHub's answer couldn't be read");
-  });
+  }
+}
+
+async function readWithin(response: Response, most: number): Promise<string> {
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    size += chunk.length;
+    if (size > most) throw new Error(`more than ${most} bytes`);
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 async function send(url: string, init: RequestInit): Promise<Response> {

@@ -12,6 +12,7 @@ export const SESSION_MS = 30 * DAY;
 const UNUSED_MS = 40 * DAY;
 const LOOKUP_MS = 10 * MINUTE;
 const UNCONFIRMED_LOOKUP_MS = MINUTE / 2;
+const MISSED_LOOKUP_MS = 5 * MINUTE;
 const MOST_KEPT_LOOKUPS = 200;
 const MOST_CALLS_A_MINUTE = 120;
 const MOST_LOOKUPS_A_MINUTE = 20;
@@ -44,6 +45,7 @@ export class Account implements Core {
 
   async signIn(user: User, { repositories, isComplete }: Listing, startedAt: number): Promise<Person | undefined> {
     this.keep();
+    this.lookups.clear();
     const now = Date.now();
     if ((this.find()?.signed_out_at ?? 0) >= startedAt) return undefined;
     const generation = this.storage.transaction(() => {
@@ -122,7 +124,8 @@ export class Account implements Core {
     try {
       const found = await lookup.found;
       lookup.id = found?.id;
-      if (found && this.uses(found.id)) lookup.until = Math.max(lookup.until, lookup.startedAt + LOOKUP_MS);
+      if (!found) lookup.until = Math.max(lookup.until, lookup.startedAt + MISSED_LOOKUP_MS);
+      else if (this.uses(found.id)) lookup.until = Math.max(lookup.until, lookup.startedAt + LOOKUP_MS);
       return found && isBlockedRepository(this.env, found.id) ? null : found;
     } catch (error) {
       if (this.lookups.get(key) === lookup) this.lookups.delete(key);

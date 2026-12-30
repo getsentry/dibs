@@ -1,5 +1,6 @@
-import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler, McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { sumUp } from "./api.ts";
 import { type Board, refusal, type Reply, type Waiting } from "./board.ts";
 import { type Env, installUrl, type Person } from "./env.ts";
 import type { Remote } from "./host.ts";
@@ -103,6 +104,16 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
             const reply = await board.say(person, args.branch, args.text, args.to, mayWait);
             return reply.waiting ? waitForAnswer(board, person, reply.waiting, request.signal) : reply;
           }),
+      );
+      server.registerResource(
+        "board",
+        new ResourceTemplate("dibs://board/{owner}/{name}", { list: undefined }),
+        { title: "Board", description: "A GitHub repository's board, for apps that show it to people", mimeType: "application/json" },
+        async (uri, { owner, name }) => {
+          const asked = `${owner}/${name}`;
+          if (repositoryName(asked) !== asked) throw new Error("That isn't the name of a GitHub repository");
+          return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(await sumUp(env, person, asked)) }] };
+        },
       );
       return server;
     },

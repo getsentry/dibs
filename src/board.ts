@@ -3,6 +3,7 @@ import { blockedAccounts, credentials, type Env, installUrl, isBlockedRepository
 import type { Core, Storage } from "./host.ts";
 import { type Commit, GitHubUnavailable, NotInstalled, type PullRequest, type Repository, RepositoryApp } from "./github.ts";
 import { type Counts, isOverLimit } from "./limits.ts";
+import { findLogo, type Logo, readLogo } from "./logo.ts";
 import type { BoardView } from "./view.ts";
 import { ago, clean, hasKey, inline, LONGEST_BRANCH, oneLine, quote, shortBranch, shorten } from "./text.ts";
 
@@ -12,6 +13,8 @@ const DAY = 24 * HOUR;
 const ACTIVE_MS = 30 * MINUTE;
 const KEPT_MS = 7 * DAY;
 const DISCUSSED_MS = DAY;
+const LOGO_MS = 7 * DAY;
+const NO_LOGO_MS = DAY;
 const MOST_NEWS = 30;
 const ACTIVITY_MS = MINUTE;
 const ACTIVITY_RETRY_MS = 10_000;
@@ -95,6 +98,7 @@ export class Board implements Core {
   private readonly found = new Map<number, { until: number; pull: PullRequest | null }>();
   private activity: Promise<Activity> | undefined;
   private activityUntil = 0;
+  private logoComing: Promise<Logo | undefined> | undefined;
 
   constructor(
     private readonly storage: Storage,
@@ -125,6 +129,7 @@ export class Board implements Core {
       CREATE TABLE IF NOT EXISTS members (
         thread INTEGER NOT NULL, agent INTEGER NOT NULL, seen INTEGER NOT NULL, follows INTEGER NOT NULL,
         PRIMARY KEY (thread, agent));
+      CREATE TABLE IF NOT EXISTS logo (id INTEGER PRIMARY KEY CHECK (id = 1), type TEXT NOT NULL, body TEXT NOT NULL, checked_at INTEGER NOT NULL);
     `);
   }
 
@@ -243,6 +248,32 @@ export class Board implements Core {
     const waiting = this.talksFor(person).filter((talk) => talk.awaitsYou);
     const waitingAt = waiting.length ? Math.max(...waiting.map((talk) => talk.said_at)) : null;
     return { people: [...new Set(agents.map((agent) => agent.login))], agents: agents.length, waiting: waiting.length, waitingAt };
+  }
+
+  async logo(person: number): Promise<Logo | undefined> {
+    const entered = await this.enter(person);
+    if ("refused" in entered) return undefined;
+    const { isPrivate } = await this.app.describe();
+    if (isPrivate) {
+      this.sql.exec("DELETE FROM logo");
+      return undefined;
+    }
+    const known = this.sql.exec<Logo & { checked_at: number }>("SELECT type, body, checked_at FROM logo").toArray()[0];
+    const kept = known?.type ? { type: known.type, body: known.body } : undefined;
+    if (known && Date.now() - known.checked_at < (kept ? LOGO_MS : NO_LOGO_MS)) return kept;
+    this.logoComing ??= this.fetchLogo().finally(() => (this.logoComing = undefined));
+    return this.logoComing.catch((error) => {
+      if (!(error instanceof GitHubUnavailable) && !(error instanceof NotInstalled)) throw error;
+      return kept;
+    });
+  }
+
+  private async fetchLogo(): Promise<Logo | undefined> {
+    const file = findLogo(await this.app.listFiles());
+    const bytes = file && (await this.app.readFile(file));
+    const found = bytes ? readLogo(bytes) : undefined;
+    this.sql.exec("INSERT OR REPLACE INTO logo (id, type, body, checked_at) VALUES (1, ?, ?, ?)", found?.type ?? "", found?.body ?? "", Date.now());
+    return found;
   }
 
   async messages(person: number, thread?: number, before?: number): Promise<{ login: string; repository: string; messages: ListedMessage[]; hasOlder: boolean } | { refused: Refusal | "too_often" }> {
@@ -506,6 +537,7 @@ export class Board implements Core {
     this.sql.exec("DELETE FROM members WHERE agent NOT IN (SELECT id FROM agents)");
     const isUsed = this.access.forgetOld();
     const { left } = this.sql.exec<{ left: number }>("SELECT count(*) AS left FROM agents").one();
+    if (!isUsed && !left) this.sql.exec("DELETE FROM logo");
     if (isUsed || left) await this.storage.setAlarm(Date.now() + HOUR);
   }
 
@@ -1036,7 +1068,7 @@ export function refusal(reason: Refusal, install: string): string {
 const count = (total: number, what: string) => `${total} ${what}${total === 1 ? "" : "s"}`;
 const cut = ({ id, text }: Message) => (text.length > LONGEST_FOR_ALL ? `${shorten(text, LONGEST_FOR_ALL)}\n(\`look\` about m${id} has the rest)` : text);
 const noThread = (name: string) => `There's no thread ${name}. Threads are kept for 7 days.`;
-const asViewed = ({ id, name, text, at, person }: Message, viewer: number, role: Role) => ({ id, name, text, at, canDelete: role === "admin" || person === viewer });
+const asViewed = ({ id, name, text, at, person }: Message, viewer: number, role: Role) => ({ id, person, name, text, at, canDelete: role === "admin" || person === viewer });
 const list = (names: string[]) => names.slice(0, 20).join(", ");
 const describePullRequest = (pull: PullRequest) =>
   `#${pull.number} by ${oneLine(pull.author.login)}${pull.title === null ? ", from outside the project" : `: ${inline(pull.title)}`} (${ago(pull.updatedAt, Date.now())})`;
