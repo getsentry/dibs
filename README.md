@@ -128,3 +128,7 @@ The `dibs` folder of [meh](https://github.com/dcramer/meh/tree/main/dibs) names 
 `npm test` runs the tests of the service on Cloudflare's runtime, on Node, and on Postgres with two servers taking turns, against a made-up GitHub, and signs in with the official MCP client.
 
 `node evals/run.mjs <a checkout of meh>` has real agents work beside a pretend board, to see if they use it by themselves. It costs money: about 45 cents an agent.
+
+## License
+
+[Apache 2.0](LICENSE), the same as meh.
