@@ -99,6 +99,8 @@ it("shows the landing page at / when signed out, with this server's address", as
   expect(page).toContain(`claude mcp add --transport http dibs ${address}`);
   expect(page).toContain(`codex mcp add dibs --url ${address}`);
   expect(page).toContain("Settings &gt; Extensions");
+  expect(page).toContain('href="https://meh.tools/"');
+  expect(page).toContain("Built into meh");
 });
 
 it("shows the plain sign-in page for /owner/name when signed out, alike whether it exists or not", async () => {
