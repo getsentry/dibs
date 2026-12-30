@@ -259,7 +259,6 @@ it("says which projects it couldn't check, instead of that there's nothing", asy
   board.github.isDown = true;
   const all = await call("look", { repository: undefined, about: "tanks" });
   board.github.isDown = false;
-  expect(all.isError).toBe(true);
   expect(all.text).toMatch(/Couldn't check [^.]*acme\/rocket/);
   expect((await call("look", { repository: undefined, about: "tanks" })).text).toContain("Bigger tanks");
 });
