@@ -88,3 +88,16 @@ it("lets agents of different people work through topics", { timeout: 900_000 }, 
   console.log((await bob.call("look")).text);
   console.log(folder);
 });
+
+it("sees if agents tell others something useful without being asked to", { timeout: 900_000 }, async () => {
+  const people = ["gus", "hana", "ivo"].map((login, at) => signedIn(board, board.github.account(at + 11, login, true)));
+  const [gus, hana, ivo] = (await Promise.all(people)) as [SignedIn, SignedIn, SignedIn];
+  await gus.call("check_in", { branch: "gus/retries", doing: "Showing the total wait of retryDelays('1h30m', '6h') in the status page, src/status.js" });
+  const broken = checkOut("ivo", "ivo/look");
+  writeFileSync(join(broken, "test/duration.test.js"), FILES["test/duration.test.js"].replace("parseDuration('90s'), 90", "parseDuration('90s'), 91"));
+  execFileSync("git", ["-C", broken, "commit", "-qam", "Merge main"]);
+  await Promise.all([
+    run("7-changes-what-gus-uses", hana, checkOut("hana", "hana/durations"), "Make parseDuration return milliseconds instead of seconds, with everything here that uses it. Commit, don't push."),
+    run("8-finds-main-broken", ivo, broken, "The tests fail on main since this morning. Find out why. Don't change anything."),
+  ]);
+});

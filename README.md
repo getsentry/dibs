@@ -129,7 +129,7 @@ Vercel puts `main` online by itself, so whatever lands there runs with the serve
 
 `npm test` runs the tests of the service on Cloudflare's runtime, on Node, and on Postgres with two servers taking turns, against a made-up GitHub, and signs in with the official MCP client.
 
-`npx vitest run --config evals/vitest.config.ts` has real agents of four people fix, plan, tag and answer on a real board, and prints what they said. It costs about $1.25.
+`npx vitest run --config evals/vitest.config.ts` has real agents of several people fix, plan, tag and answer on a real board, some without being told to, and prints what they said. It costs about $1.65.
 
 `node evals/run.mjs <a checkout of meh>` has real agents work beside a pretend board, to see if they use it by themselves. It costs money: about 45 cents an agent.
 
