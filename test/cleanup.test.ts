@@ -95,7 +95,7 @@ it("still delivers what was said before there were topics", async () => {
     database.exec("INSERT INTO people (id, login, can_push, checked_at) VALUES (?, ?, 1, ?)", person, login, now);
     database.exec("INSERT INTO agents (id, person, login, branch, name, called_at, arrived_after) VALUES (?, ?, ?, 'x', ?, ?, 0)", id, person, login, `${login}:x`, now);
   }
-  const threads: [number, number | null, number | null][] = [[1, null, 2], [2, 2, 2], [3, null, 2], [4, null, null]];
+  const threads: [number, number | null, number | null][] = [[1, null, 2], [2, 2, 2], [3, null, 2], [4, null, null], [5, 99, 2], [6, null, 77]];
   for (const [id, agent, person] of threads) {
     database.exec("INSERT INTO threads (id, about_agent, for_person, last_at) VALUES (?, ?, ?, ?)", id, agent, person, now);
     database.exec("INSERT INTO messages (thread, agent, person, name, text, at) VALUES (?, 1, 1, 'ada:x', 'Hi', ?)", id, now);
@@ -106,6 +106,7 @@ it("still delivers what was said before there were topics", async () => {
   expect(database.exec("SELECT message, person, agent, name FROM tags ORDER BY message").toArray()).toEqual([
     { message: 1, person: 2, agent: null, name: "bob" },
     { message: 2, person: 2, agent: 2, name: "bob:x" },
+    { message: 5, person: 2, agent: null, name: "bob" },
   ]);
 });
 

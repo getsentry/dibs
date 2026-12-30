@@ -254,6 +254,7 @@ it("reaches all agents of a tagged person until one answers", async () => {
   const topic = threadIn((await bob.call("say", { branch: "engine", text: "@carol which seal?" })).text);
   const news = (await carol.call("check_in", { branch: "one" })).text;
   expect(news).toContain("answer if you're the one who knows");
+  await carol.call("check_in", { branch: "two" });
   await carol.call("say", { branch: "two", text: "The blue one", to: topic });
   expect((await carol.call("check_in", { branch: "three" })).text).not.toContain("New for you:");
 });
@@ -296,13 +297,29 @@ it("keeps a tag for one agent open until that one answers", async () => {
   expect((await ada.call("check_in", { branch: "tanks" })).text).toContain("stop before you weld");
 });
 
-it("lets another agent answer for one that left", async () => {
+it("lets another agent answer for one that's away, which still sees it once it's back", async () => {
   await ada.call("check_in", { branch: "tanks" });
   const topic = /t\d+/.exec((await bob.call("say", { branch: "engine", title: "Fuel", text: "@ada:tanks which pump?" })).text)![0];
   await board.sql("UPDATE agents SET called_at = called_at - 3600000 WHERE branch = 'tanks'");
   expect((await ada.call("check_in", { branch: "wings" })).text).toContain("which pump?");
   await ada.call("say", { branch: "wings", text: "The red one", to: topic });
   expect((await bob.call("look", {})).text).not.toContain("waits for");
+  expect((await ada.call("check_in", { branch: "tanks" })).text).toContain("which pump?");
+});
+
+it("keeps work handed to your own other agent, whatever you add", async () => {
+  await ada.call("check_in", { branch: "wings" });
+  await board.sql("UPDATE agents SET called_at = called_at - 3600000 WHERE branch = 'wings'");
+  const topic = /t\d+/.exec((await ada.call("say", { branch: "tanks", title: "Seals", text: "@ada:wings take over the seals" })).text)![0];
+  await ada.call("say", { branch: "tanks", to: topic, text: "They're blue" });
+  expect((await bob.call("look", {})).text).toContain("waits for @ada:wings");
+  expect((await ada.call("check_in", { branch: "wings" })).text).toContain("take over the seals");
+});
+
+it("shows a new agent the newest topics", async () => {
+  for (let i = 1; i <= 9; i++) await bob.call("say", { branch: "engine", title: `Topic ${i}`, text: "Hi" });
+  const { text } = await ada.call("check_in", { branch: "tanks" });
+  expect(text.match(/"Topic \d/g)).toEqual([9, 8, 7, 6, 5].map((i) => `"Topic ${i}`));
 });
 
 it("shows long news of one topic in order, without leaving any out", async () => {
