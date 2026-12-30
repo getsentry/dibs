@@ -92,8 +92,6 @@ export type Reply = { text: string; isError?: boolean; repository?: Repository; 
 
 class Mistake extends Error {}
 
-const ANSWERED = `EXISTS (SELECT 1 FROM messages AS answer WHERE answer.thread = messages.thread AND answer.id > messages.id AND answer.person = tags.person AND answer.agent != messages.agent)`;
-
 export class Board implements Core {
   private readonly sql;
   private readonly access: AccessControl;
@@ -102,7 +100,7 @@ export class Board implements Core {
   private readonly views: Counts = new Map();
   private readonly calls: Counts = new Map();
   private readonly lookups: Counts = new Map();
-  private readonly found = new Map<string, { until: number; person: { id: number; login: string } | undefined }>();
+  private readonly nobodies = new Map<string, number>();
   private activity: Promise<Activity> | undefined;
   private activityUntil = 0;
   private logoComing: Promise<Logo | undefined> | undefined;
@@ -137,17 +135,34 @@ export class Board implements Core {
         thread INTEGER NOT NULL, agent INTEGER NOT NULL, seen INTEGER NOT NULL, follows INTEGER NOT NULL,
         PRIMARY KEY (thread, agent));
       CREATE TABLE IF NOT EXISTS tags (
-        message INTEGER NOT NULL, person INTEGER NOT NULL, agent INTEGER, name TEXT NOT NULL, PRIMARY KEY (message, person, name));
-      CREATE INDEX IF NOT EXISTS tags_of_a_person ON tags (person, message);
+        message INTEGER NOT NULL, person INTEGER NOT NULL, agent INTEGER, name TEXT NOT NULL,
+        answered INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (message, person, name));
+      CREATE INDEX IF NOT EXISTS open_tags ON tags (person, message) WHERE answered = 0;
       CREATE TABLE IF NOT EXISTS logo (id INTEGER PRIMARY KEY CHECK (id = 1), type TEXT NOT NULL, body TEXT NOT NULL, checked_at INTEGER NOT NULL);
     `);
-    this.addColumn("threads", "title", "TEXT NOT NULL DEFAULT ''");
+    if (this.addColumn("threads", "title", "TEXT NOT NULL DEFAULT ''")) this.tagFromBeforeTopics();
     this.addColumn("agents", "listed_until", "INTEGER NOT NULL DEFAULT 0");
   }
 
-  private addColumn(table: string, name: string, kind: string) {
+  private addColumn(table: string, name: string, kind: string): boolean {
     const known = this.sql.exec<{ name: string }>(`SELECT name FROM pragma_table_info('${table}')`).toArray();
-    if (!known.some((column) => column.name === name)) this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${kind}`);
+    if (known.some((column) => column.name === name)) return false;
+    this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${kind}`);
+    return true;
+  }
+
+  private tagFromBeforeTopics() {
+    this.sql.exec(`
+      INSERT OR IGNORE INTO tags (message, person, agent, name)
+        SELECT messages.id, agents.person, agents.id, agents.name FROM threads JOIN agents ON agents.id = threads.about_agent
+          JOIN messages ON messages.id = (SELECT max(id) FROM messages WHERE thread = threads.id AND agent != agents.id)
+          WHERE NOT EXISTS (SELECT 1 FROM messages AS answer WHERE answer.thread = threads.id AND answer.id > messages.id);
+      INSERT OR IGNORE INTO tags (message, person, agent, name)
+        SELECT messages.id, for_person, NULL, coalesce(people.login, '') FROM threads LEFT JOIN people ON people.id = for_person
+          JOIN messages ON messages.id = (SELECT max(id) FROM messages WHERE thread = threads.id AND person != for_person)
+        WHERE for_person IS NOT NULL AND about_agent IS NULL
+          AND NOT EXISTS (SELECT 1 FROM messages AS answer WHERE answer.thread = threads.id AND answer.id > messages.id);
+    `);
   }
 
   private forgetBlockedAccounts() {
@@ -186,25 +201,29 @@ export class Board implements Core {
           this.describeTopics(person.id),
           describeCommits("Landed last", activity, activity.commits, 5),
         ];
-      const thread = this.threadNumbered(asked);
-      if (thread) return [this.showThread(thread)];
-      const from = this.messageNumbered(asked);
-      if (from) return [this.showFrom(from)];
-      const { agents, person: who } = this.whoIs(asked);
-      if (agents?.length === 1) return this.showAgent(agents[0]!);
-      if (who) return this.showPerson(who);
-      const found = this.search(asked, activity);
+      const found = this.find(asked, activity);
       return found.length ? found : [`Nothing here about "${oneLine(asked, 80)}". Try fewer or other words.`];
     });
   }
 
-  async glance(person: Person, about?: string): Promise<{ name: string; text: string } | undefined> {
+  private find(asked: string, activity: Activity): string[] {
+    const thread = this.threadNumbered(asked);
+    if (thread) return [this.showThread(thread)];
+    const from = this.messageNumbered(asked);
+    if (from) return [this.showFrom(from)];
+    const { agents, person } = this.whoIs(asked);
+    if (agents?.length === 1) return this.showAgent(agents[0]!);
+    return person ? this.showPerson(person, activity) : this.search(asked, activity);
+  }
+
+  async glance(person: Person, about?: string): Promise<{ name: string; text: string } | { refused: Refusal | "too_often" }> {
     const entered = await this.enter(person.id);
-    if ("refused" in entered || isOverLimit(this.calls, person.id, MOST_CALLS_A_MINUTE)) return undefined;
+    if ("refused" in entered) return entered;
+    if (isOverLimit(this.calls, person.id, MOST_CALLS_A_MINUTE)) return { refused: "too_often" };
     const asked = clean(about ?? "");
     const activity = await this.readActivity();
     const parts = asked
-      ? this.search(asked, activity)
+      ? this.find(asked, activity)
       : [this.describeAgents(), this.describeTopics(person.id), describeCommits("Landed last", activity, activity.commits, 3)];
     return { name: entered.repository.name, text: parts.filter(Boolean).join("\n") };
   }
@@ -218,16 +237,18 @@ export class Board implements Core {
       const asked = to?.trim() ?? "";
       const thread = this.threadNumbered(asked);
       if (/^t\d+$/i.test(asked) && !thread) throw new Mistake(noThread(asked));
-      const { tagged, notes } = await this.findTagged(agent, thread ? words : `${heading}\n${words}`, thread ? "" : asked);
+      const { tagged, notes } = await this.findTagged(agent, title && !thread ? `${heading}\n${words}` : words, thread ? "" : asked);
       if (thread) {
         const all = this.missed(agent, thread.id);
-        const missed = fitting(all, LONGEST_NEWS);
+        const isIn = this.sql.exec("SELECT 1 FROM members WHERE thread = ? AND agent = ?", thread.id, agent.id).toArray().length;
+        const missed = all.length ? fitting(isIn ? all : this.messagesOf(thread.id, all.length + 5), LONGEST_NEWS) : [];
+        const older = missed.length ? this.noteOlder(thread.id, missed[0]) : "";
         if (missed.length) {
           this.markSeen(agent.id, thread.id, missed.at(-1)!.id);
           throw new Mistake(
             [
               `Not sent: ${count(all.length, "new message")} arrived in t${thread.id} since your last call. Send yours again if it still applies.`,
-              WARNING,
+              `${WARNING}${isIn || !older ? "" : `\nThis is t${thread.id}${older}`}`,
               missed.map((message) => this.showMessage(message)).join("\n"),
               NOTE,
             ].join("\n\n"),
@@ -444,7 +465,7 @@ export class Board implements Core {
         `SELECT max(tags.message) AS message, messages.thread, tags.person, tags.agent, coalesce(agents.name, people.login, tags.name) AS name
          FROM tags JOIN messages ON messages.id = tags.message
            LEFT JOIN agents ON agents.id = tags.agent LEFT JOIN people ON people.id = tags.person
-         WHERE NOT ${ANSWERED} GROUP BY messages.thread, tags.person, tags.agent ORDER BY message`,
+         WHERE tags.answered = 0 GROUP BY messages.thread, tags.person, tags.agent ORDER BY message`,
       )
       .toArray();
   }
@@ -528,12 +549,12 @@ export class Board implements Core {
   private forgetPeople(people: number[]) {
     const gone = this.access.removeWithGuests(people);
     this.forgetMessages(this.messageIds("person IN (SELECT value FROM json_each(?))", JSON.stringify(gone)));
-    this.sql.exec("DELETE FROM tags WHERE person IN (SELECT value FROM json_each(?))", JSON.stringify(gone));
     this.forgetAgents(gone);
   }
 
   private forgetAgents(people: number[]) {
     this.snapshot = undefined;
+    this.sql.exec("DELETE FROM tags WHERE person IN (SELECT value FROM json_each(?))", JSON.stringify(people));
     this.sql.exec("DELETE FROM agents WHERE person IN (SELECT value FROM json_each(?))", JSON.stringify(people));
     this.sql.exec("DELETE FROM members WHERE agent NOT IN (SELECT id FROM agents)");
   }
@@ -542,10 +563,10 @@ export class Board implements Core {
     return this.sql.exec<{ id: number }>(`SELECT id FROM messages WHERE ${which}`, ...values).toArray().map(({ id }) => id);
   }
 
-  private forgetMessages(ids: number[]) {
+  private forgetMessages(ids: number[], { keepsTitles } = { keepsTitles: false }) {
     if (!ids.length) return;
     const these = JSON.stringify(ids);
-    this.sql.exec(
+    if (!keepsTitles) this.sql.exec(
       `UPDATE threads SET title = coalesce((SELECT substr(text, 1, 80) FROM messages WHERE thread = threads.id AND id NOT IN (SELECT value FROM json_each(?1)) ORDER BY id LIMIT 1), '')
        WHERE (SELECT min(id) FROM messages WHERE thread = threads.id) IN (SELECT value FROM json_each(?1))`,
       these,
@@ -570,9 +591,9 @@ export class Board implements Core {
         messages,
         letters,
       );
-    this.forgetMessages(beyond(MOST_KEPT_MESSAGES, MOST_KEPT_LETTERS));
+    this.forgetMessages(beyond(MOST_KEPT_MESSAGES, MOST_KEPT_LETTERS), { keepsTitles: true });
     const share = this.fairShare();
-    if (share !== undefined) this.forgetMessages(beyond(MOST_KEPT_MESSAGES, share));
+    if (share !== undefined) this.forgetMessages(beyond(MOST_KEPT_MESSAGES, share), { keepsTitles: true });
   }
 
   private fairShare(): number | undefined {
@@ -737,7 +758,7 @@ export class Board implements Core {
       .exec<Unread>(
         `WITH here AS (
            SELECT messages.*, coalesce(mine.seen, 0) AS seen, coalesce(mine.follows, 0) AS follows, EXISTS (
-             SELECT 1 FROM tags WHERE tags.message = messages.id AND tags.person = ?2 AND NOT ${ANSWERED} AND (
+             SELECT 1 FROM tags WHERE tags.message = messages.id AND tags.person = ?2 AND tags.answered = 0 AND (
                tags.agent = ?1 OR (tags.agent IS NULL AND messages.id > ?3)
                OR ((tags.agent IS NULL OR NOT EXISTS (SELECT 1 FROM agents WHERE id = tags.agent AND called_at > ?4))
                  AND NOT EXISTS (SELECT 1 FROM members JOIN agents ON agents.id = members.agent
@@ -792,13 +813,19 @@ export class Board implements Core {
       const { agents, person } = this.whoIs(to);
       if (agents && agents.length > 1) throw new Mistake(`\`${oneLine(to, 80)}\` could be ${list(agents.map((agent) => agent.name))}. Use one of those as \`to\`.`);
       if (agents?.length) text = `@${agents[0]!.name} ${text}`;
-      else if (person || /^@?[A-Za-z0-9-]+$/.test(to)) text = `@${to.replace(/^@/, "")} ${text}`;
+      else if (person || /^@?[A-Za-z0-9_-]+$/.test(to)) text = `@${to.replace(/^@/, "")} ${text}`;
       else throw new Mistake(`There's no topic \`${oneLine(to, 80)}\`. Leave out \`to\` to start one, and tag people in the text, such as @${self.login}.`);
     }
-    for (const { login, branch } of tagsIn(text).slice(0, MOST_TAGS)) {
-      const person = this.access.personNamed(login) ?? (await this.lookUp(self.person, login));
+    const named = [...new Map(tagsIn(text).map((tag) => [`${tag.login}:${tag.branch ?? ""}`.toLowerCase(), tag])).values()];
+    if (named.length > MOST_TAGS) notes.push(`Only the first ${MOST_TAGS} tags count: ${list(named.slice(MOST_TAGS).map(({ login }) => `@${login}`))} won't see it.`);
+    const asked = new Map<string, ReturnType<Board["lookUp"]>>();
+    for (const { login } of named.slice(0, MOST_TAGS)) if (!asked.has(login.toLowerCase())) asked.set(login.toLowerCase(), this.lookUp(self.person, login));
+    await Promise.all(asked.values());
+    for (const { login, branch } of named.slice(0, MOST_TAGS)) {
+      const person = this.access.personNamed(login) ?? (await asked.get(login.toLowerCase())!);
       if (person === "unavailable") notes.push(`@${login}: couldn't check who that is, so they aren't tagged. Tag them again in a minute.`);
       if (person === "nobody") notes.push(`@${login}: can't open this project here, so they won't see it.`);
+      if (person === "unknown") notes.push(`@${login}: hasn't been on this board yet, and guests can't tag them.`);
       if (typeof person === "string") continue;
       const theirs = this.agents().filter((agent) => agent.person === person.id && agent.id !== self.id);
       const active = theirs.filter((agent) => Date.now() - agent.called_at < ACTIVE_MS);
@@ -816,18 +843,21 @@ export class Board implements Core {
     return { tagged: [...tagged.values()], notes };
   }
 
-  private async lookUp(asks: number, login: string): Promise<{ id: number; login: string } | "nobody" | "unavailable"> {
+  private async lookUp(asks: number, login: string): Promise<{ id: number; login: string } | "nobody" | "unknown" | "unavailable"> {
+    const known = this.access.personNamed(login);
+    if (known) return known;
+    if (this.guestMark(asks)) return "unknown";
     const key = login.toLowerCase();
-    const known = this.found.get(key);
-    if (known && Date.now() < known.until) return known.person ?? "nobody";
+    if (Date.now() < (this.nobodies.get(key) ?? 0)) return "nobody";
     if (isOverLimit(this.lookups, asks, MOST_LOOKUPS_A_MINUTE)) return "unavailable";
     try {
       const user = await this.app.findUser(login);
       if (user && !(await this.access.renew(user.id))) return "unavailable";
       const person = user ? this.access.personNamed(user.login) : undefined;
-      if (this.found.size >= MOST_KEPT_LOOKUPS) this.found.clear();
-      this.found.set(key, { until: Date.now() + LOOKUP_MS, person });
-      return person ?? "nobody";
+      if (person) return person;
+      if (this.nobodies.size >= MOST_KEPT_LOOKUPS) this.nobodies.clear();
+      this.nobodies.set(key, Date.now() + LOOKUP_MS);
+      return "nobody";
     } catch (error) {
       if (error instanceof GitHubUnavailable || error instanceof NotInstalled) return "unavailable";
       throw error;
@@ -846,6 +876,8 @@ export class Board implements Core {
       const isMember = this.sql.exec("SELECT 1 FROM members WHERE thread = ? AND agent = ?", id, agent.id).toArray().length;
       const earlier = isMember ? [] : this.messagesOf(id, 5).map((message) => ({ ...message, text: cut(message, LONGEST_SHOWN) }));
       const left = isMember ? 0 : this.countMessages(id) - earlier.length;
+      this.takeOverTags(agent, id);
+      this.answerTags(agent, id);
       const sent = this.sql
         .exec<{ id: number }>(
           "INSERT INTO messages (thread, agent, person, name, text, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
@@ -865,6 +897,27 @@ export class Board implements Core {
       this.forgetExcess();
       return { id, sent, earlier, left };
     });
+  }
+
+  private answerTags(agent: Agent, thread: number) {
+    this.sql.exec(
+      `UPDATE tags SET answered = 1 WHERE answered = 0 AND person = ?1 AND (agent IS NULL OR agent = ?2)
+         AND message IN (SELECT id FROM messages WHERE thread = ?3 AND agent != ?2)`,
+      agent.person,
+      agent.id,
+      thread,
+    );
+  }
+
+  private takeOverTags(agent: Agent, thread: number) {
+    this.sql.exec(
+      `UPDATE tags SET agent = ?1 WHERE answered = 0 AND person = ?2 AND agent IS NOT NULL AND message IN (SELECT id FROM messages WHERE thread = ?3)
+         AND NOT EXISTS (SELECT 1 FROM agents WHERE id = tags.agent AND called_at > ?4)`,
+      agent.id,
+      agent.person,
+      thread,
+      Date.now() - ACTIVE_MS,
+    );
   }
 
   private agents(): Agent[] {
@@ -949,13 +1002,17 @@ export class Board implements Core {
   }
 
   private describeTopics(person: number, self?: Agent): string {
-    const recent = this.topics(Date.now() - DISCUSSED_MS, 200);
     const waits = Map.groupBy(this.openTags(), ({ thread }) => thread);
     const isNew = (topic: Topic) => self !== undefined && topic.first_message > self.listed_until && topic.started_by !== person;
     const isYours = (topic: Topic) => (waits.get(topic.id) ?? []).some((tag) => tag.person === person);
-    const ranked = [...recent].sort((a, b) => Number(isYours(b)) - Number(isYours(a)) || Number(isNew(b)) - Number(isNew(a)));
+    const recent = this.topics(Date.now() - KEPT_MS).filter((topic) => topic.last_at > Date.now() - DISCUSSED_MS || isYours(topic));
+    const ranked = [...recent].sort((a, b) => Number(isYours(b)) - Number(isYours(a)) || Number(isNew(b)) - Number(isNew(a)) || (isNew(a) ? a.first_message - b.first_message : 0));
     const shown = perPerson(ranked, (topic) => topic.started_by).slice(0, SHOWN_TOPICS);
-    if (self) this.sql.exec("UPDATE agents SET listed_until = (SELECT coalesce(max(id), 0) FROM messages) WHERE id = ?", self.id);
+    if (self) {
+      const notShown = ranked.filter((topic) => isNew(topic) && !shown.includes(topic)).map((topic) => topic.first_message);
+      const { newest } = this.sql.exec<{ newest: number }>("SELECT coalesce(max(id), 0) AS newest FROM messages").one();
+      this.sql.exec("UPDATE agents SET listed_until = ? WHERE id = ?", notShown.length ? Math.min(...notShown) - 1 : newest, self.id);
+    }
     if (!shown.length) return "";
     const lines = shown.map((topic) => `  ${isNew(topic) ? "new " : ""}${this.describeTopic(topic, waits.get(topic.id) ?? [], person)}`);
     if (recent.length > shown.length) lines.push(`  and ${recent.length - shown.length} more, which \`look\` finds by words`);
@@ -1018,7 +1075,7 @@ export class Board implements Core {
     return [`${this.describeAgent(agent)}\n  branch ${agent.branch}`, ...topics.map((thread) => this.showThread(thread))];
   }
 
-  private showPerson({ id, login }: { id: number; login: string }): string[] {
+  private showPerson({ id, login }: { id: number; login: string }, activity: Activity): string[] {
     const agents = this.agents().filter((agent) => agent.person === id).slice(0, 10);
     const waits = Map.groupBy(this.openTags(), ({ thread }) => thread);
     const wrote = new Set(this.sql.exec<{ thread: number }>("SELECT DISTINCT thread FROM messages WHERE person = ?", id).toArray().map(({ thread }) => thread));
@@ -1026,6 +1083,7 @@ export class Board implements Core {
     return [
       agents.length ? `${login}'s agents:\n${agents.map((agent) => `  ${this.describeAgent(agent)}`).join("\n")}` : `${login} has no agents here now.`,
       topics.length ? `Topics ${login} wrote in, or that wait for them:\n${topics.slice(0, SHOWN_TOPICS).map((topic) => `  ${this.describeTopic(topic, waits.get(topic.id) ?? [], 0)}`).join("\n")}` : "",
+      describeCommits(`Landed last by ${login}`, activity, activity.commits.filter((commit) => commit.login === login), 5),
     ];
   }
 
@@ -1103,6 +1161,7 @@ function fitting<T extends Message>(messages: T[], most: number): T[] {
 function inTurns(news: Unread[]): Unread[] {
   const given = new Map<string, number>();
   const reached = new Map<number, number>();
+  const tagged = new Set(news.filter(({ isTagged }) => isTagged).map(({ thread }) => thread));
   const placed = news.map((message) => {
     const sender = `${message.isTagged} ${message.person}`;
     const turn = (given.get(sender) ?? 0) + 1;
@@ -1111,7 +1170,7 @@ function inTurns(news: Unread[]): Unread[] {
     reached.set(message.thread, place);
     return { message, place };
   });
-  return placed.sort((a, b) => a.place - b.place || b.message.isTagged - a.message.isTagged).map(({ message }) => message);
+  return placed.sort((a, b) => a.place - b.place || Number(tagged.has(b.message.thread)) - Number(tagged.has(a.message.thread))).map(({ message }) => message);
 }
 
 function perPerson<T>(items: T[], person: (item: T) => number, most = SHOWN_PER_PERSON): T[] {

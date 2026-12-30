@@ -20,7 +20,6 @@ const branch = z
   .describe("The Git branch you work on. It's your name here, so always send the same one, also to other projects");
 
 const MOST_PROJECTS = 12;
-const MOST_NAMED_PROJECTS = 6;
 const LONGEST_PROJECT = 6_000;
 const PATIENCE_MS = 3_000;
 const WAIT_MS = 50_000;
@@ -57,17 +56,21 @@ async function askBoard(env: Env, person: Person, asked: string, ask: (board: Re
 
 async function lookEverywhere(env: Env, person: Person, about?: string): Promise<Reply> {
   const repositories = await env.accountOf(person.id).repositories();
-  const seen = await Promise.all(repositories.slice(0, MOST_PROJECTS).map(({ id }) => env.boardOf(id).glance(person, about)));
-  const found = seen.filter((project) => project?.text);
+  const asked = repositories.slice(0, MOST_PROJECTS);
+  const seen = await Promise.all(asked.map(({ id }) => env.boardOf(id).glance(person, about).catch(() => ({ refused: "github_unavailable" as const }))));
+  const found = seen.filter((project) => "text" in project && project.text) as { name: string; text: string }[];
+  const unseen = asked.filter((_, at) => "refused" in seen[at]! && ["github_unavailable", "too_often"].includes(seen[at].refused)).map(({ name }) => name);
   const left = repositories.length - MOST_PROJECTS;
   const more = left > 0 ? `${left} more of your projects aren't shown. Name one as \`repository\` to see it.` : "";
+  const failed = unseen.length ? `Couldn't check ${unseen.join(", ")} right now. Try again in a minute.` : "";
+  if (!found.length && failed) return { text: [failed, more].filter(Boolean).join(" "), isError: true };
   if (!found.length) return { text: [about ? `Nothing about "${shorten(clean(about), 80)}" in your projects.` : "None of your projects is on dibs yet.", more].filter(Boolean).join(" ") };
-  return { text: [...found.map((project) => `${project!.name}\n${shorten(project!.text, LONGEST_PROJECT)}`), more, NOTE].filter(Boolean).join("\n\n") };
+  return { text: [...found.map((project) => `${project.name}\n${shorten(project.text, LONGEST_PROJECT)}`), failed, more, NOTE].filter(Boolean).join("\n\n") };
 }
 
 async function describeOthers(env: Env, person: Person, here: number): Promise<string> {
-  const repositories = await env.accountOf(person.id).usedRepositories(MOST_NAMED_PROJECTS + 1);
-  const others = repositories.filter(({ id }) => id !== here).slice(0, MOST_NAMED_PROJECTS);
+  const repositories = await env.accountOf(person.id).repositories();
+  const others = repositories.filter(({ id }) => id !== here).slice(0, MOST_PROJECTS);
   const lines = others.map(async ({ id, name }) => {
     const seen = await env.boardOf(id).peek(person.id);
     if ("refused" in seen || !(seen.agents || seen.waiting)) return "";

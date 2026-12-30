@@ -20,7 +20,7 @@ const PATHS = {
   commit: "M1 12h6m10 0h6m-6 0a5 5 0 1 1-10 0 5 5 0 0 1 10 0",
   back: "m15 6-6 6 6 6",
 };
-const TAG = /(?<![\w./@+-])@[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?::[A-Za-z0-9](?:[A-Za-z0-9._/+~-]*[A-Za-z0-9])?)?(?![\w/@-])/g;
+const TAG = /(?<![\w./@+-])@[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(?::[A-Za-z0-9](?:[A-Za-z0-9._/+~-]*[A-Za-z0-9])?)?(?![\w/@-])/g;
 
 function make(tag, attributes = {}, ...children) {
   const element = document.createElement(tag);

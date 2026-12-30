@@ -251,3 +251,15 @@ it("looks at all of a person's projects at once, and says where they're asked fo
   expect((await bobs.call("look", { repository: undefined, about: "pump" })).text).toContain("which pump?");
   expect((await adas.call("look", { repository: undefined })).text).not.toContain("diary");
 });
+
+it("says which projects it couldn't check, instead of that there's nothing", async () => {
+  const { call } = await signedIn(board, ada);
+  await call("check_in", { repository: "acme/rocket", branch: "tanks", doing: "Bigger tanks" });
+  await board.recheckNow();
+  board.github.isDown = true;
+  const all = await call("look", { repository: undefined, about: "tanks" });
+  board.github.isDown = false;
+  expect(all.isError).toBe(true);
+  expect(all.text).toMatch(/Couldn't check [^.]*acme\/rocket/);
+  expect((await call("look", { repository: undefined, about: "tanks" })).text).toContain("Bigger tanks");
+});

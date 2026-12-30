@@ -144,11 +144,6 @@ export class Account implements Core {
     return this.sql.exec<{ id: number; name: string }>("SELECT id, name FROM repositories ORDER BY used_at DESC, name COLLATE NOCASE").toArray();
   }
 
-  async usedRepositories(most: number): Promise<Repository[]> {
-    if (!this.isKept) return [];
-    return this.sql.exec<{ id: number; name: string }>("SELECT id, name FROM repositories WHERE used_at > 0 ORDER BY used_at DESC LIMIT ?", most).toArray();
-  }
-
   async lists(repository: number): Promise<boolean> {
     return this.isKept && this.sql.exec("SELECT 1 FROM repositories WHERE id = ? AND is_listed = 1", repository).toArray().length > 0;
   }

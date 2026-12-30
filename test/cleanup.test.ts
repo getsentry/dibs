@@ -84,3 +84,37 @@ it("deletes what someone wrote whom whoever runs it blocked, and what their gues
   expect(database.exec("SELECT text FROM messages").toArray()).toEqual([{ text: "from ada" }]);
   expect(database.exec("SELECT * FROM guests").toArray()).toEqual([]);
 });
+
+it("still delivers what was said before there were topics", async () => {
+  const database = new MemoryDatabase();
+  boardIn(database);
+  database.exec("DROP TABLE tags");
+  database.exec("ALTER TABLE threads DROP COLUMN title");
+  const now = Date.now();
+  for (const [person, login, id] of [[1, "ada", 1], [2, "bob", 2]] as const) {
+    database.exec("INSERT INTO people (id, login, can_push, checked_at) VALUES (?, ?, 1, ?)", person, login, now);
+    database.exec("INSERT INTO agents (id, person, login, branch, name, called_at, arrived_after) VALUES (?, ?, ?, 'x', ?, ?, 0)", id, person, login, `${login}:x`, now);
+  }
+  const threads: [number, number | null, number | null][] = [[1, null, 2], [2, 2, 2], [3, null, 2], [4, null, null]];
+  for (const [id, agent, person] of threads) {
+    database.exec("INSERT INTO threads (id, about_agent, for_person, last_at) VALUES (?, ?, ?, ?)", id, agent, person, now);
+    database.exec("INSERT INTO messages (thread, agent, person, name, text, at) VALUES (?, 1, 1, 'ada:x', 'Hi', ?)", id, now);
+  }
+  database.exec("INSERT INTO messages (thread, agent, person, name, text, at) VALUES (3, 2, 2, 'bob:x', 'Hi back', ?)", now);
+  boardIn(database);
+  boardIn(database);
+  expect(database.exec("SELECT message, person, agent, name FROM tags ORDER BY message").toArray()).toEqual([
+    { message: 1, person: 2, agent: null, name: "bob" },
+    { message: 2, person: 2, agent: 2, name: "bob:x" },
+  ]);
+});
+
+it("keeps a topic's title when its first message has to make room", async () => {
+  const database = new MemoryDatabase();
+  const { board } = boardIn(database);
+  say(database, "x".repeat(400_000), Date.now() - 1_000);
+  database.exec("UPDATE threads SET title = 'Plan for the pump'");
+  for (let i = 0; i < 3; i++) database.exec("INSERT INTO messages (thread, agent, person, name, text, at) VALUES (1, 1, 1, 'ada:x', ?, ?)", "y".repeat(200_000), Date.now());
+  await board.alarm();
+  expect(database.exec("SELECT title FROM threads").one()).toEqual({ title: "Plan for the pump" });
+});
