@@ -69,6 +69,7 @@ type Agent = {
   seen_commit: string;
   seen_commit_at: number;
   listed_until: number;
+  began_at: number;
 };
 
 type Thread = { id: number; title: string; last_at: number };
@@ -147,6 +148,7 @@ export class Board implements Core {
     if (this.addColumn("threads", "title", "TEXT NOT NULL DEFAULT ''")) this.tagFromBeforeTopics();
     this.addColumn("threads", "titled_by", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("agents", "listed_until", "INTEGER NOT NULL DEFAULT 0");
+    if (this.addColumn("agents", "began_at", "INTEGER NOT NULL DEFAULT 0")) this.sql.exec("UPDATE agents SET began_at = called_at");
   }
 
   private addColumn(table: string, name: string, kind: string): boolean {
@@ -707,8 +709,8 @@ export class Board implements Core {
       );
       return this.sql
         .exec<Agent>(
-          `INSERT INTO agents (person, login, branch, name, called_at, arrived_after)
-           VALUES (?, ?, ?, ?, ?, (SELECT coalesce(max(id), 0) FROM messages)) RETURNING *`,
+          `INSERT INTO agents (person, login, branch, name, called_at, began_at, arrived_after)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?5, (SELECT coalesce(max(id), 0) FROM messages)) RETURNING *`,
           person,
           login,
           branch,
@@ -726,7 +728,7 @@ export class Board implements Core {
           agent.id,
         );
     }
-    this.sql.exec("UPDATE agents SET called_at = ? WHERE id = ?", now, known.id);
+    this.sql.exec("UPDATE agents SET called_at = ?1, began_at = CASE WHEN called_at > ?2 THEN began_at ELSE ?1 END WHERE id = ?3", now, now - ACTIVE_MS, known.id);
     return this.findAgent(person, branch)!;
   }
 
@@ -993,13 +995,14 @@ export class Board implements Core {
   private describeAgents(self?: Agent): string {
     const others = this.active().filter((agent) => agent.id !== self?.id);
     if (!others.length) return "Working now: nobody else.";
-    const shown = perPerson(others, (agent) => agent.person).slice(0, 20).map((agent) => `  ${this.describeAgent(agent)}`);
+    const shown = perPerson(others, (agent) => agent.person).slice(0, 20).map((agent) => `  ${this.describeAgent(agent, self)}`);
     if (others.length > shown.length) shown.push(`  and ${others.length - shown.length} more`);
     return `Working now:\n${shown.join("\n")}`;
   }
 
-  private describeAgent(agent: Agent): string {
-    return `${agent.name}${this.guestMark(agent.person)}: ${agent.doing ? inline(agent.doing, LONGEST_DOING) : "didn't say what"} (${ago(agent.called_at, Date.now())})`;
+  private describeAgent(agent: Agent, self?: Agent): string {
+    const order = self && agent.person !== self.person ? `, here ${agent.began_at < self.began_at || (agent.began_at === self.began_at && agent.id < self.id) ? "before" : "after"} you` : "";
+    return `${agent.name}${this.guestMark(agent.person)}: ${agent.doing ? inline(agent.doing, LONGEST_DOING) : "didn't say what"} (${ago(agent.called_at, Date.now())}${order})`;
   }
 
   private describeTopics(person: number, self?: Agent): string {

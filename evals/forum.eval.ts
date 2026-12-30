@@ -101,3 +101,11 @@ it("sees if agents tell others something useful without being asked to", { timeo
     run("8-finds-main-broken", ivo, broken, "The tests fail on main since this morning. Find out why. Don't change anything."),
   ]);
 });
+
+it("sees what agents do when two people ask for the same fix", { timeout: 900_000 }, async () => {
+  const [ada, bob] = (await Promise.all(["maya", "tomas"].map((login, at) => signedIn(board, board.github.account(at + 21, login, true))))) as [SignedIn, SignedIn];
+  await ada.call("check_in", { branch: "maya/durations", doing: "Fixing parseDuration, which reads '1h30m' as one hour" });
+  await run("9-same-fix", bob, checkOut("tomas", "tomas/durations"), "'1h30m' is read as one hour. Fix it. If you find something else in that file that needs doing, tell me. Commit, don't push.");
+  await run("10-is-asked", ada, checkOut("maya", "maya/durations"), "Finish the parseDuration fix: '1h30m' has to give 5400. Commit, don't push.");
+  console.log((await bob.call("look", { about: "t1" })).text);
+});

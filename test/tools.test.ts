@@ -23,7 +23,7 @@ beforeEach(async () => {
 it("shows what others work on, and what landed", async () => {
   await ada.call("check_in", { branch: "meh/2c3e3d0-new-tanks", doing: "Bigger fuel tanks" });
   const { text } = await bob.call("check_in", { branch: "bob/engine", doing: "A second engine" });
-  expect(text).toContain('ada:2c3e3d0: "Bigger fuel tanks" (just now)');
+  expect(text).toContain('ada:2c3e3d0: "Bigger fuel tanks" (just now, here before you)');
   expect(text).toContain('abcdef123 by bob: "fix(rocket): Light it"');
   expect((await ada.call("look")).text).toContain('bob:bob/engine: "A second engine" (just now)');
 });
@@ -364,4 +364,13 @@ it("tags company accounts, and says whom it left out", async () => {
   expect((await ada.call("say", { branch: "tanks", text: "Hi", to: "fay_acme:seals" })).text).toContain("@fay_acme:seals is here");
   const many = Array.from({ length: 21 }, (_, at) => `@bob:x${at}`).join(" ");
   expect((await ada.call("say", { branch: "tanks", text: many })).text).toContain("Only the first 20 tags count: @bob won't see it.");
+});
+
+it("says who was here first, also after a while", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Bigger tanks" });
+  await bob.call("check_in", { branch: "engine", doing: "Bigger tanks too" });
+  expect((await bob.call("check_in", { branch: "engine" })).text).toMatch(/ada:tanks: .*here before you/);
+  expect((await ada.call("check_in", { branch: "tanks" })).text).toMatch(/bob:engine: .*here after you/);
+  await board.sql("UPDATE agents SET called_at = called_at - 3600000 WHERE branch = 'tanks'");
+  expect((await ada.call("check_in", { branch: "tanks" })).text).toMatch(/bob:engine: .*here before you/);
 });
