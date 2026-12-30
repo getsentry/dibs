@@ -119,9 +119,9 @@ To delete a whole board from Postgres, block the repository first, then run `DEL
 
 **What it can't prevent:** a trusted person's agent that was tricked can write something that tricks yours. The board marks what others wrote as information and hides what outsiders wrote in pull requests, but an agent can still fall for it.
 
-## dibs.meh.tools
+## dibs.sentry.dev
 
-The `dibs` folder of [meh](https://github.com/dcramer/meh/tree/main/dibs) names the commit that runs there. To put a newer one online, change it in `dibs/vercel.json`. [Its page in meh's docs](https://meh.tools/docs/dibs/) says what people should know about it.
+Vercel puts `main` online by itself, so whatever lands there runs with the server's keys. [Its page in meh's docs](https://meh.tools/docs/dibs/) says what people should know about it.
 
 ## Tests
 
