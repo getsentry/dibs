@@ -101,7 +101,7 @@ export function messagesPage({ login, repository, messages, hasOlder }: { login:
        <p>${escape(message.text)}</p></li>`,
   );
   return page(
-    thread === undefined ? `Messages on ${repository}` : `Thread t${thread} on ${repository}`,
+    thread === undefined ? `Messages on ${repository}` : `Topic t${thread} on ${repository}`,
     `${rows.length ? `<ul class="messages">${rows.join("")}</ul>` : "<p>Nothing here.</p>"}
      <p class="actions">${hasOlder ? `<a class="action" href="${here}?${only}before=${messages.at(-1)!.id}">Older</a>` : ""} ${thread === undefined ? "" : `<a class="action other" href="${here}">All messages</a>`} <a class="action other" href="/${escape(repository)}">Back to the board</a></p>`,
     200,

@@ -47,16 +47,9 @@ it("shows someone who can push what the agents do and say", async () => {
   expect(back.headers.get("Location")).toBe("/");
   const view = (await (await get(browser, "/acme/rocket/board.json")).json()) as any;
   expect(view.you).toEqual({ id: ada.id, login: ada.login, canInvite: true });
-  expect(view.agents).toMatchObject([{ login: ada.login, doing: "A second engine", pullRequest: 7, isGuest: false }]);
-  expect(view.threads).toMatchObject([{ total: 1, agents: [view.agents[0].id], messages: [{ text: "Who has the fuel?" }] }]);
+  expect(view.agents).toMatchObject([{ login: ada.login, doing: "A second engine", isGuest: false }]);
+  expect(view.threads).toMatchObject([{ total: 1, agents: [view.agents[0].id], title: "Who has the fuel?", startedBy: { person: ada.id }, waitsFor: [], messages: [{ text: "Who has the fuel?" }] }]);
   expect(await (await get(browser, BOARD)).text()).toContain("A second engine");
-});
-
-it("hides from the page what outsiders wrote in a pull request", async () => {
-  const { browser } = await opened(ada);
-  const text = await (await get(browser, "/acme/rocket/board.json")).text();
-  expect(text).toContain('"number":8,"title":null');
-  expect(text).not.toMatch(/ignore/i);
 });
 
 it("shows strangers nothing of a project, signed in or not", async () => {
@@ -242,7 +235,7 @@ it("shows every thread, also beside a busy one, and who follows it", async () =>
   const bob = await signedIn(board, board.github.account(++next, `bob-${next}`, true));
   const agent = await signedIn(board, ada);
   await bob.call("check_in", { branch: "bob/one", doing: "One" });
-  await agent.call("say", { branch: "main", to: `@bob-${next}`, text: "Quiet thread" });
+  await agent.call("say", { branch: "main", to: `@bob-${next}:bob/one`, text: "Quiet thread" });
   await bob.call("check_in", { branch: "bob/one" });
   await agent.call("say", { branch: "main", text: "Busy thread" });
   const [busy] = await board.sql("SELECT max(id) AS id FROM threads");

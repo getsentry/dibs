@@ -76,7 +76,7 @@ it("shows a person's projects, what's on a board, and what was said to their age
   const { json } = await meh.get("/mcp/boards/acme/rocket");
   expect(json).toMatchObject({ repository: "acme/rocket", you: { login: "ada" }, threads: [{ awaitsYou: true, messages: [{ text: "Which pump?" }] }] });
   expect((await adas.call("check_in", { branch: "tanks" })).text).toContain("Which pump?");
-  await adas.call("say", { branch: "tanks", text: "The red one", to: `t${json.threads[0].id}` });
+  await adas.call("say", { branch: "tanks", text: "The red one. @bob, does it fit?", to: `t${json.threads[0].id}` });
   expect((await meh.get("/mcp/boards/acme/rocket")).json.threads[0].awaitsYou).toBe(false);
   expect((await other.get("/mcp/boards")).json.projects).toMatchObject([{ waiting: 1 }]);
   ada.login = "lovelace";
@@ -129,7 +129,7 @@ it("gives apps a short board as a resource, and says why when it can't", async (
   expect(long.yourBranches).toEqual([]);
   await (await signedIn(board, bob)).call("say", { repository: "acme/rocket", branch: "feature/deep/answers", text: "Which one?", to: "t" + long.id });
   await agent.call("check_in", { repository: "acme/rocket", branch: "resource", doing: "Reads the board" });
-  await agent.call("say", { repository: "acme/rocket", branch: "resource", text: "The first", to: "t" + long.id });
+  await agent.call("say", { repository: "acme/rocket", branch: "resource", text: "@bob The first", to: "t" + long.id });
   const mine = async () => (await read("dibs://board/acme/rocket")).threads.find((its: any) => its.id === long.id);
   expect(await mine()).toMatchObject({ awaitsYou: true, yourBranches: ["feature/deep/answers"] });
   for (const [i, login] of ["erin", "frank"].entries()) {

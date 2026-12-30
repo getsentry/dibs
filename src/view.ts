@@ -10,11 +10,13 @@ export type BoardView = {
     isGuest: boolean;
     doing: string;
     at: number;
-    pullRequest: number | null;
   }[];
   threads: {
     id: number;
-    about: string;
+    title: string;
+    startedBy: { person: number; name: string };
+    waitsFor: { person: number; name: string }[];
+    at: number;
     agents: number[];
     total: number;
     awaitsYou: boolean;
@@ -22,6 +24,5 @@ export type BoardView = {
     messages: { id: number; person: number; name: string; text: string; at: number; canDelete: boolean }[];
   }[];
   commits: { sha: string; subject: string; by: string; hasAccount: boolean; at: number }[];
-  pullRequests: { number: number; title: string | null; by: string; at: number }[];
   isComplete: boolean;
 };

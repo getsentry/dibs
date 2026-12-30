@@ -68,18 +68,18 @@ it("keeps at most 500,000 letters of a person", async () => {
   expect(letters).toBeGreaterThan(400_000);
 });
 
-it("keeps at most 100 agents of a person", async () => {
+it("keeps at most 300 agents of a person", async () => {
   const { call } = await signedIn(board, ada);
   await call("check_in", { branch: "main" });
   await board.sql(
-    `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 150)
+    `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 350)
      INSERT INTO agents (person, login, branch, name, called_at, arrived_after) SELECT ?, 'ada', 'b' || i, 'ada:b' || i, 1000 + i, 0 FROM n`,
     ada.id,
   );
   await call("check_in", { branch: "new" });
   const left = (await board.sql("SELECT branch FROM agents")).map(({ branch }) => branch);
-  expect(left).toHaveLength(100);
-  expect(left).toEqual(expect.arrayContaining(["main", "new", "b150"]));
+  expect(left).toHaveLength(300);
+  expect(left).toEqual(expect.arrayContaining(["main", "new", "b350"]));
 });
 
 it("refuses an app whose details are too long, and doesn't keep them", async () => {
@@ -131,15 +131,16 @@ it("shows where an app's sign-in went, whatever else it registered", async () =>
 it("gives what's for you first, a turn to each person, and never an endless answer", async () => {
   const [mine, troll, colleague] = [await signedIn(board, ada), await signedIn(board, mallory), await signedIn(board, admin)];
   await mine.call("check_in", { branch: "tanks" });
-  for (let i = 0; i < 10; i++) expect((await troll.call("say", { branch: "noise", text: `${i} ${"y".repeat(3_900)}` })).isError).toBe(false);
+  for (let i = 0; i < 10; i++) expect((await troll.call("say", { branch: "noise", text: `@${ada.login} ${i} ${"y".repeat(5_000)}` })).isError).toBe(false);
   await colleague.call("say", { branch: "help", text: "For everyone" });
   await colleague.call("say", { branch: "help", text: "Just for you", to: `${ada.login}:tanks` });
   const { text } = await mine.call("check_in", { branch: "tanks" });
   const [, news = ""] = text.split("New for you:");
-  expect(news.indexOf("Just for you")).toBeLessThan(news.indexOf("yyy"));
-  expect(news.indexOf("For everyone")).toBeLessThan(news.indexOf(" 1 y") < 0 ? Infinity : news.indexOf(" 1 y"));
+  expect(news.indexOf("  | Just for you")).toBeLessThan(news.indexOf("  | @", news.indexOf("  | @") + 1));
+  expect(news.indexOf("Just for you")).toBeGreaterThan(0);
+  expect(news).toContain("For everyone");
   expect(news).toContain("has the rest)");
-  expect(text.length).toBeLessThan(16_000);
+  expect(text.length).toBeLessThan(18_000);
 });
 
 it("spreads long messages over several calls, and loses none", async () => {
@@ -150,7 +151,7 @@ it("spreads long messages over several calls, and loses none", async () => {
   for (let i = 0; i < 4; i++) {
     const [news = ""] = (await mine.call("check_in", { branch: "tanks" })).text.split("Working now");
     expect(news.length).toBeLessThan(13_000);
-    seen.push(...(news.match(/part-\d/g) ?? []));
+    seen.push(...(news.match(/(?<=\| )part-\d/g) ?? []));
   }
   expect(seen).toEqual(Array.from({ length: 8 }, (_, i) => `part-${i}`));
 });
@@ -160,14 +161,14 @@ it("tells what's for everyone also while someone floods an agent", async () => {
   await mine.call("check_in", { branch: "tanks" });
   for (let i = 0; i < 12; i++) await troll.call("say", { branch: "noise", text: `noise-${i} ${"y".repeat(3_900)}`, to: `${ada.login}:tanks` });
   await colleague.call("say", { branch: "help", text: "Don't push to main" });
-  expect(newsIn(await mine.call("check_in", { branch: "tanks" }))).toContain("Don't push to main");
+  expect((await mine.call("check_in", { branch: "tanks" })).text).toMatch(/new t\d+ "Don't push to main"/);
 });
 
-it("lets nobody tell everyone more than 10 things in 10 minutes", async () => {
+it("lets nobody tell everyone more than 30 things in 10 minutes", async () => {
   const { call } = await signedIn(board, mallory);
-  for (let i = 0; i < 10; i++) expect((await call("say", { branch: "noise", text: `${i}` })).isError).toBe(false);
+  for (let i = 0; i < 30; i++) expect((await call("say", { branch: "noise", text: `${i}` })).isError).toBe(false);
   const refused = await call("say", { branch: "noise", text: "more" });
-  expect(refused.text).toContain("told everyone 10 things");
+  expect(refused.text).toContain("started 30 topics");
   const [{ id }] = await board.sql("SELECT id FROM threads LIMIT 1");
   expect((await call("say", { branch: "noise", text: "a reply", to: `t${id}` })).isError).toBe(false);
 });
@@ -187,7 +188,7 @@ it("keeps other people's threads on the page beside someone who starts many", as
 
 it("shows a long thread's newest messages, and says what's missing", async () => {
   const { call } = await signedIn(board, ada);
-  const sent = await call("say", { branch: "tanks", text: `first ${"z".repeat(3_900)}` });
+  const sent = await call("say", { branch: "tanks", title: "Fuel", text: `first ${"z".repeat(3_900)}` });
   const thread = /t\d+/.exec(sent.text)![0];
   for (let i = 0; i < 8; i++) await call("say", { branch: "tanks", text: `${i}! ${"z".repeat(3_900)}`, to: thread });
   const { text } = await call("look", { about: thread });
@@ -200,7 +201,7 @@ it("shows a long thread's newest messages, and says what's missing", async () =>
 it("shows the rest of a long message, and everything a thread has, a part at a time", async () => {
   const [mine, other] = [await signedIn(board, ada), await signedIn(board, mallory)];
   await mine.call("check_in", { branch: "tanks" });
-  const sent = await other.call("say", { branch: "noise", text: `start ${"y".repeat(3_000)} end` });
+  const sent = await other.call("say", { branch: "noise", title: "Fuel", text: `@${ada.login} start ${"y".repeat(5_000)} end` });
   const thread = /t\d+/.exec(sent.text)![0];
   const { text } = await mine.call("check_in", { branch: "tanks" });
   for (let i = 0; i < 12; i++) await other.call("say", { branch: "noise", text: `${i}! ${"z".repeat(3_900)}`, to: thread });
@@ -295,7 +296,7 @@ it("counts what waits for someone beyond what the page shows", async () => {
   const [mine, other] = [await signedIn(board, ada), await signedIn(board, mallory)];
   await mine.call("say", { branch: "tanks", text: "Who has the fuel?" });
   const [{ id }] = await board.sql("SELECT id FROM threads");
-  await other.call("say", { branch: "noise", text: "I do", to: `t${id}` });
+  await other.call("say", { branch: "noise", text: `I do, @${ada.login}`, to: `t${id}` });
   for (let i = 0; i < 12; i++) {
     await board.sql("INSERT INTO threads (id, last_at, is_for_all) VALUES (?, ?, 1)", 1000 + i, Date.now() + 1000);
     await board.sql("INSERT INTO messages (thread, agent, person, name, text, at) VALUES (?, 0, ?, 'm', 'mine', ?)", 1000 + i, ada.id, Date.now());

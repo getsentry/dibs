@@ -113,7 +113,6 @@ it("works for a private repository, and says what it can't see", async () => {
   expect(isError).toBe(false);
   expect(text).not.toContain("Public news");
   expect(text).not.toContain("GitHub isn't answering");
-  expect((await call("look", { repository: "bob/diary", about: "#7" })).text).toContain("private");
   expect(await (await opened(bob)).read("/bob/diary")).toContain('"isPrivate":true');
 });
 
@@ -234,4 +233,21 @@ it("counts a stranger's lookups alike, whether a project is here or not", async 
   const { read } = await opened(ada);
   for (const path of ["/bob/diary", "/bob/nothing"]) await read(path);
   expect(await lookups(ada)).toBe(2);
+});
+
+it("looks at all of a person's projects at once, and says where they're asked for", async () => {
+  const [bobs, adas] = [await signedIn(board, bob), await signedIn(board, ada)];
+  await adas.call("check_in", { repository: "acme/comet", branch: "tanks", doing: "Bigger tanks" });
+  await adas.call("say", { repository: "acme/comet", branch: "tanks", title: "Pump", text: `@${bob.login} which pump?` });
+  await bobs.call("check_in", { repository: "bob/diary", branch: "main", doing: "Writing" });
+  await bobs.call("look", { repository: "acme/comet" });
+  const here = (await bobs.call("check_in", { repository: "bob/diary", branch: "main" })).text;
+  expect(here).toMatch(/other projects[^]*acme\/comet: [^\n]+ working there, 1 topic waits for your person/);
+  expect(here).not.toContain("Bigger tanks");
+  const all = (await bobs.call("look", { repository: undefined })).text;
+  expect(all).toMatch(/acme\/comet\n[^]*Bigger tanks/);
+  expect(all).toMatch(/"Pump" by \S+:tanks[^]*waits for you/);
+  expect(all).toMatch(/bob\/diary\n[^]*Writing/);
+  expect((await bobs.call("look", { repository: undefined, about: "pump" })).text).toContain("which pump?");
+  expect((await adas.call("look", { repository: undefined })).text).not.toContain("diary");
 });

@@ -330,7 +330,8 @@ it("remembers nobody on a board that refused them", async () => {
   await (await signedIn(board, stranger)).call("look");
   expect(await board.sql("SELECT * FROM people WHERE id = ?", stranger.id)).toEqual([]);
   const { call } = await signedIn(board, ada);
-  expect((await call("say", { branch: "main", text: "Hi", to: stranger.login })).isError).toBe(true);
+  expect((await call("say", { branch: "main", text: `Hi @${stranger.login}` })).text).toContain("can't open this project here");
+  expect(await board.sql("SELECT * FROM tags")).toEqual([]);
 });
 
 it("doesn't let someone who can't push anymore invite, even with the page still open", async () => {

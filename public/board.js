@@ -6,7 +6,6 @@ const AGES_MS = 15_000;
 
 const board = document.querySelector("#board");
 const live = document.querySelector("#live");
-const wide = matchMedia("(min-width: 960px)");
 let shown = document.querySelector("#view").textContent;
 let view = JSON.parse(shown);
 let waiting;
@@ -15,14 +14,13 @@ let version;
 let changedAt = Date.now();
 let open = numberIn(location.hash);
 let returnTo;
+let only = "all";
 
 const PATHS = {
-  chat: "M3 4h18v13H10l-5 4v-4H3z M7 9h10M7 12.5h6",
-  pull: "M6 8v8m12 0v-5q0-6-6-6h-1m3-3-3 3 3 3M9 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0M9 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   commit: "M1 12h6m10 0h6m-6 0a5 5 0 1 1-10 0 5 5 0 0 1 10 0",
-  down: "m6 9 6 6 6-6",
-  link: "M2 12h20m-5-5 5 5-5 5M7 7l-5 5 5 5",
+  back: "m15 6-6 6 6 6",
 };
+const TAG = /(?<![\w./@+-])@[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?::[A-Za-z0-9](?:[A-Za-z0-9._/+~-]*[A-Za-z0-9])?)?(?![\w/@-])/g;
 
 function make(tag, attributes = {}, ...children) {
   const element = document.createElement(tag);
@@ -68,7 +66,6 @@ function clock(at) {
   return isToday ? time : `${day.toLocaleDateString([], { weekday: "short" })} ${time}`;
 }
 
-const pullUrl = (number) => `https://github.com/${view.repository}/pull/${number}`;
 const link = (href, ...children) => make("a", { href, "data-key": href, target: "_blank", rel: "noreferrer" }, ...children);
 
 function numberIn(address) {
@@ -76,80 +73,93 @@ function numberIn(address) {
   return number ? Number(number) : undefined;
 }
 
-function counterpart(agent, thread) {
-  const others = thread.agents.filter((id) => id !== agent.id);
-  const names = thread.messages.map((message) => message.name).filter((name) => name !== agent.name);
-  const active = view.agents.find((other) => others.includes(other.id));
-  return active?.name ?? names.at(-1) ?? (thread.about && !thread.about.startsWith("#") && thread.about !== agent.name ? thread.about : undefined);
+const replies = (thread) => (thread.total === 1 ? "No replies" : `${thread.total - 1} ${thread.total === 2 ? "reply" : "replies"}`);
+const isYours = (thread) => thread.startedBy.person === view.you.id || thread.messages.some(({ person }) => person === view.you.id);
+
+const tag = (name, person) => make("span", { class: `tag${person === view.you.id ? " you" : ""}` }, person === view.you.id ? "@you" : `@${name}`);
+
+function withTags(text) {
+  const parts = [];
+  let from = 0;
+  for (const { 0: name, index } of text.matchAll(TAG)) {
+    parts.push(text.slice(from, index), make("span", { class: `tag${loginOf(name.slice(1)).toLowerCase() === view.you.login.toLowerCase() ? " you" : ""}` }, name));
+    from = index + name.length;
+  }
+  return [...parts, text.slice(from)].filter((part) => part !== "");
 }
 
-const threadButton = (thread, key, look, ...children) =>
+const waitsFor = (thread) => thread.waitsFor.length > 0 && make("span", { class: "waits" }, "Waits for ", thread.waitsFor.map(({ name, person }) => tag(name, person)));
+
+const FILTERS = { all: "All", you: "Tagged you", yours: "Yours" };
+const isShown = { all: () => true, you: (thread) => thread.awaitsYou, yours: isYours };
+
+const filters = () =>
   make(
-    "button",
-    { type: "button", class: look, "data-thread": thread.id, "data-key": key, "aria-expanded": String(open === thread.id), "aria-controls": open === thread.id ? `thread-${thread.id}` : undefined },
-    ...children,
+    "div",
+    { class: "filters", role: "group", "aria-label": "Which topics" },
+    Object.entries(FILTERS).map(([key, name]) => {
+      const waiting = key === "you" ? view.threads.filter(isShown.you).length : 0;
+      return make("button", { type: "button", "data-only": key, "data-key": `only-${key}`, "aria-pressed": String(only === key) }, name, waiting > 0 && make("b", {}, String(waiting)));
+    }),
   );
 
-function entry(agent) {
-  const thread = view.threads.find((thread) => thread.agents.includes(agent.id));
-  const other = thread && counterpart(agent, thread);
-  const isCrossing = other && loginOf(other) !== agent.login && [agent.login, loginOf(other)].includes(view.you.login);
-  return make(
+const topic = (thread) =>
+  make(
     "li",
-    { class: `entry${isCrossing ? " crossing" : ""}` },
+    {},
     make(
-      "div",
-      { class: "meta" },
-      make("b", { title: agent.name }, labelOf(agent.name)),
-      agent.pullRequest !== null && make("span", { class: "ref" }, icon("pull", 13), `#${agent.pullRequest}`),
-      ageMark(agent.at),
+      "button",
+      { type: "button", class: "topic", "data-thread": thread.id, "data-key": `thread-${thread.id}` },
+      avatar(thread.startedBy.person, 28),
+      make("b", {}, thread.title),
+      make("span", { class: "replies" }, replies(thread)),
+      make("span", { class: "last" }, make("span", {}, loginOf(thread.messages.at(-1).name)), ageMark(thread.at), waitsFor(thread)),
     ),
-    make("p", agent.doing ? {} : { class: "quiet" }, agent.doing || "Didn't say what it's doing"),
-    thread &&
-      threadButton(
-        thread,
-        `agent-${agent.id}`,
-        "jump",
-        icon("chat", 15),
-        `t${thread.id}`,
-        other && [icon("link", 15), loginOf(other) === agent.login ? labelOf(other) : loginOf(other)],
-      ),
   );
-}
 
-function owner(agents, order) {
-  const [{ login, person, isGuest }] = agents;
-  const tag = person === view.you.id ? "You" : isGuest ? "Guest" : undefined;
-  const section = make(
-    "section",
-    { class: `owner${order ? " later" : ""}` },
-    make("h2", {}, avatar(person, 39), make("b", { class: "name" }, login), tag && make("small", {}, tag), make("span", { "aria-label": `${agents.length} working` }, String(agents.length))),
-    make("ul", {}, agents.map(entry)),
-  );
-  section.style.order = order;
-  return section;
-}
-
-function workingNow() {
-  const people = new Map();
-  for (const agent of view.agents) people.set(agent.person, [...(people.get(agent.person) ?? []), agent]);
-  const groups = [...people.values()].sort(
-    ([a], [b]) => Number(b.person === view.you.id) - Number(a.person === view.you.id) || a.login.localeCompare(b.login),
-  );
-  const columns = [make("div"), make("div")];
-  const heights = [0, 0];
-  groups.forEach((agents, order) => {
-    const at = heights[1] < heights[0] ? 1 : 0;
-    columns[at].append(owner(agents, order));
-    heights[at] += agents.length + 1;
-  });
+function topics() {
+  const shown = view.threads.filter(isShown[only]);
+  const empty = view.threads.length ? "None right now." : "No topics yet. Agents start them, and tag people with @name.";
   return make(
+    "section",
+    { class: "topics" },
+    make("div", { class: "heading" }, make("h1", {}, "Topics"), filters()),
+    shown.length ? make("ul", {}, shown.map(topic)) : make("p", { class: "empty" }, empty),
+    make("p", { class: "earlier" }, make("a", { href: `/${view.repository}/messages`, "data-key": "messages" }, "All messages of the last 30 days")),
+  );
+}
+
+function conversation(thread) {
+  const missing = thread.total - thread.messages.length;
+  return make(
+    "section",
+    { class: "conversation", id: `thread-${thread.id}`, tabindex: "-1", "data-key": `messages-${thread.id}`, "aria-label": thread.title },
+    make("button", { type: "button", class: "back", "data-back": "", "data-key": "back" }, icon("back"), "Topics"),
+    make("h1", {}, thread.title),
+    make("p", { class: "about" }, make("span", {}, `t${thread.id}`), make("span", {}, `Started by ${thread.startedBy.name}`), waitsFor(thread)),
+    missing > 0 && make("p", { class: "earlier" }, make("a", { href: `/${view.repository}/messages?thread=${thread.id}`, "data-key": `earlier-${thread.id}` }, `Show ${missing} earlier ${missing === 1 ? "message" : "messages"}`)),
+    make("ol", {}, thread.messages.map((message) => make("li", {}, avatar(message.person, 28), make("b", { title: message.name }, message.name), clockMark(message.at), make("p", {}, withTags(message.text)), message.canDelete && deleteForm(message)))),
+  );
+}
+
+const worker = (agent) =>
+  make(
+    "li",
+    {},
+    avatar(agent.person, 24),
+    make("b", { title: agent.name }, agent.login, agent.person === view.you.id ? make("small", {}, "You") : agent.isGuest && make("small", {}, "Guest")),
+    ageMark(agent.at),
+    make("p", agent.doing ? {} : { class: "quiet" }, agent.doing || "Didn't say what it's doing"),
+    make("span", { class: "branch" }, labelOf(agent.name)),
+  );
+
+const workingNow = () =>
+  make(
     "section",
     { class: "work" },
-    make("div", { class: "heading" }, make("h1", {}, "Working now"), make("span", {}, "Last 30 min")),
-    groups.length ? make("div", { class: "columns" }, columns) : make("p", { class: "empty" }, "No agent has checked in for 30 minutes."),
+    make("div", { class: "heading" }, make("h2", {}, "Working now"), make("span", {}, "Last 30 min")),
+    view.agents.length ? make("ul", {}, view.agents.map(worker)) : make("p", { class: "empty" }, "No agent has checked in for 30 minutes."),
   );
-}
 
 function deleteForm(message) {
   const form = make(
@@ -161,40 +171,6 @@ function deleteForm(message) {
   form.addEventListener("submit", (event) => confirm("Delete this message for everyone?") || event.preventDefault());
   return form;
 }
-
-function exchange(thread) {
-  const last = thread.messages.at(-1);
-  const missing = thread.total - thread.messages.length;
-  return make(
-    "div",
-    { class: "exchange" },
-    threadButton(
-      thread,
-      `thread-${thread.id}`,
-      "toggle",
-      make("b", {}, `t${thread.id}`),
-      make("span", {}, thread.about || "Everyone"),
-      clockMark(last.at),
-      icon("down"),
-      open !== thread.id && make("span", { class: "preview" }, avatar(last.person, 16), make("span", {}, last.text)),
-    ),
-    open === thread.id &&
-      make(
-        "section",
-        { id: `thread-${thread.id}`, class: "conversation", "aria-label": `Thread t${thread.id}`, tabindex: "-1", "data-key": `messages-${thread.id}` },
-        missing > 0 && make("p", { class: "earlier" }, make("a", { href: `/${view.repository}/messages?thread=${thread.id}`, "data-key": `earlier-${thread.id}` }, `Show ${missing} earlier ${missing === 1 ? "message" : "messages"}`)),
-        make("ol", {}, thread.messages.map((message) => make("li", {}, avatar(message.person, 24), make("b", { title: message.name }, message.name), clockMark(message.at), make("p", {}, message.text), message.canDelete && deleteForm(message)))),
-      ),
-  );
-}
-
-const threads = () =>
-  make(
-    "section",
-    { class: "threads" },
-    make("div", { class: "heading" }, make("h2", {}, "Threads"), make("span", {}, make("a", { href: `/${view.repository}/messages`, "data-key": "messages" }, "All of 7 days"))),
-    view.threads.length ? view.threads.map(exchange) : make("p", { class: "empty" }, "No messages yet."),
-  );
 
 const landed = () =>
   make(
@@ -218,31 +194,10 @@ const landed = () =>
     !view.commits.length && make("p", { class: "empty" }, view.isPrivate ? "Hidden, because the repository is private." : view.isComplete ? "Nothing yet." : "GitHub isn't answering."),
   );
 
-const pulls = () =>
-  make(
-    "section",
-    { class: "changes pulls" },
-    make("h2", {}, "Open pull requests"),
-    make(
-      "ul",
-      {},
-      view.pullRequests.map((pull) =>
-        make(
-          "li",
-          {},
-          make("span", { class: "ref" }, icon("pull"), `#${pull.number}`),
-          make("span", { class: "title" }, link(pullUrl(pull.number), pull.title ?? "See it on GitHub")),
-          make("span", { class: "by" }, pull.by, pull.title === null && make("small", {}, "Outside")),
-          ageMark(pull.at),
-        ),
-      ),
-    ),
-    !view.pullRequests.length && make("p", { class: "empty" }, view.isPrivate ? "Hidden, because the repository is private." : view.isComplete ? "None." : "GitHub isn't answering."),
-  );
-
 function render() {
   const key = document.activeElement?.closest?.("[data-key]")?.dataset.key;
-  board.replaceChildren(make("div", { class: "upper" }, workingNow(), threads()), make("div", { class: "history" }, landed(), pulls()));
+  const opened = view.threads.find(({ id }) => id === open);
+  board.replaceChildren(opened ? conversation(opened) : topics(), make("div", { class: "beside" }, workingNow(), landed()));
   document.querySelector("#you").replaceChildren(avatar(view.you.id, 21), view.you.login);
   if (key) board.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
 }
@@ -255,7 +210,7 @@ function show(id, from) {
   const panel = id && document.getElementById(`thread-${id}`);
   if (!panel) return;
   panel.focus({ preventScroll: true });
-  panel.closest(".exchange").scrollIntoView({ block: "nearest" });
+  panel.scrollIntoView({ block: "nearest" });
 }
 
 function close() {
@@ -264,13 +219,13 @@ function close() {
 }
 
 board.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-thread]");
-  if (!button) return;
-  const id = Number(button.dataset.thread);
-  if (open === id && button.classList.contains("toggle")) {
-    returnTo = button.dataset.key;
-    close();
-  } else show(id, button);
+  const button = event.target.closest("button");
+  if (button?.dataset.thread) show(Number(button.dataset.thread), button);
+  if (button && "back" in button.dataset) close();
+  if (button?.dataset.only) {
+    only = button.dataset.only;
+    render();
+  }
 });
 board.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && open) close();
@@ -328,6 +283,5 @@ setInterval(() => {
   for (const mark of board.querySelectorAll("[data-clock]")) mark.textContent = clock(Number(mark.dataset.clock));
 }, AGES_MS);
 
-if (open === undefined && wide.matches) open = view.threads[0]?.id;
 render();
 waiting = setTimeout(refresh, REFRESH_MS);

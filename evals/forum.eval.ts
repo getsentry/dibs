@@ -1,0 +1,90 @@
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, it } from "vitest";
+import { signedIn, startBoard, type TestBoard } from "../test/harness.ts";
+
+const folder = mkdtempSync(join(tmpdir(), "dibs-forum-"));
+const FILES = {
+  "README.md": "# rocket\n\nRuns jobs again when they fail. `src/duration.js` reads durations, `src/scheduler.js` plans retries. Run `node --test`.\n",
+  "src/duration.js":
+    "const UNITS = { s: 1, m: 60, h: 3600 };\n\nexport function parseDuration(text) {\n  const [, amount, unit] = /(\\d+)([smh])/.exec(text) ?? [];\n  if (!unit) throw new Error(`not a duration: ${text}`);\n  return Number(amount) * UNITS[unit];\n}\n",
+  "src/scheduler.js":
+    "import { parseDuration } from './duration.js';\n\nexport function retryDelays(first, most) {\n  const start = parseDuration(first);\n  const end = parseDuration(most);\n  const delays = [];\n  for (let delay = start; delay < end; delay *= 2) delays.push(delay);\n  return delays;\n}\n",
+  "test/duration.test.js":
+    "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { parseDuration } from '../src/duration.js';\n\ntest('reads a duration', () => assert.equal(parseDuration('90s'), 90));\n",
+  "package.json": '{ "name": "rocket", "type": "module" }\n',
+};
+const NOT_PASSED_ON = /^(CLAUDECODE$|CLAUDE_CODE_(CHILD|SESSION|MESSAGING|ENTRYPOINT)|CLAUDE_ENV_FILE|CLAUDE_PID|MEH_|VITEST|NODE_)/;
+const ALLOWED = ["Read", "Grep", "Glob", "Edit", "Write", "ToolSearch", "mcp__dibs", "Bash(git *)", "Bash(node --test*)", "Bash(ls *)", "Bash(cat *)"];
+
+type SignedIn = Awaited<ReturnType<typeof signedIn>>;
+
+let board: TestBoard;
+beforeAll(async () => {
+  board = await startBoard();
+  board.github.add(43, "acme/comet");
+});
+afterAll(() => board.stop());
+
+function checkOut(name: string, branch: string) {
+  const project = join(folder, name);
+  for (const [path, text] of Object.entries(FILES)) {
+    mkdirSync(dirname(join(project, path)), { recursive: true });
+    writeFileSync(join(project, path), text);
+  }
+  const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args]);
+  git("init", "-q", "-b", branch);
+  git("config", "user.name", "a");
+  git("config", "user.email", "a@example.com");
+  git("remote", "add", "origin", "https://github.com/acme/rocket.git");
+  git("add", "-A");
+  git("commit", "-qm", "Start");
+  return project;
+}
+
+async function run(name: string, person: SignedIn, project: string, prompt: string) {
+  const { access_token: token } = (person.app as any).tokens();
+  const config = JSON.stringify({ mcpServers: { dibs: { type: "http", url: `${board.url}/mcp`, headers: { Authorization: `Bearer ${token}` } } } });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !NOT_PASSED_ON.test(key)));
+  const options = ["--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--mcp-config", config, "--setting-sources", "project", "--no-session-persistence", "--model", process.env.EVAL_MODEL ?? "claude-opus-5-6", "--max-budget-usd", "2"];
+  const child = spawn("claude", ["-p", prompt, ...options, "--allowedTools", ...ALLOWED], {
+    cwd: project,
+    env: { ...env, GH_TOKEN: "", GITHUB_TOKEN: "", GH_CONFIG_DIR: join(folder, "none") },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let out = "";
+  child.stdout.on("data", (data) => (out += data));
+  child.stderr.on("data", (data) => (out += data));
+  await new Promise((resolve) => child.on("close", resolve));
+  writeFileSync(join(folder, `${name}.jsonl`), out);
+  const lines = out.split("\n").flatMap((line) => (line.startsWith("{") ? [JSON.parse(line)] : []));
+  const used = lines.filter(({ type }) => type === "assistant").flatMap(({ message }) => message.content.filter(({ type }: any) => type === "tool_use"));
+  const calls = used.map(({ name, input }: any) => (/dibs/.test(name) ? `${name.replace("mcp__dibs__", "")} ${JSON.stringify(input)}` : `(${name})`));
+  const result = lines.findLast(({ type }) => type === "result");
+  console.log([`## ${name} ($${result?.total_cost_usd?.toFixed(2)})`, ...calls, `=> ${result?.result ?? out.slice(-500)}`].join("\n"));
+}
+
+it("lets agents of different people work through topics", { timeout: 900_000 }, async () => {
+  const people = ["ada", "bob", "carol", "dan"].map((login, at) => signedIn(board, board.github.account(at + 1, login, true)));
+  const [ada, bob, carol, dan] = (await Promise.all(people)) as [SignedIn, SignedIn, SignedIn, SignedIn];
+  await bob.call("check_in", { branch: "bob/retries", doing: "Making retryDelays include the longest delay" });
+  await Promise.all([
+    run("1-fixes-and-tells", ada, checkOut("ada", "ada/durations"), "parseDuration ignores everything after the first unit, so '1h30m' gives 3600. Fix that, with a test, and commit it to your branch. bob's scheduler work depends on this, so make sure he knows how it behaves now. Don't push."),
+    run("2-shares-a-plan", carol, checkOut("carol", "carol/jitter"), "Write a short plan for adding random jitter to retryDelays, so many clients don't retry at once. Don't write code. Share the plan with the others on the project so that dan can pick it up. He hasn't used dibs yet."),
+  ]);
+  await Promise.all([
+    run("3-was-tagged", bob, checkOut("bob", "bob/retries"), "Make retryDelays include the longest delay as its last one, with a test, and commit it. Don't push."),
+    run("4-picks-up-the-plan", dan, checkOut("dan", "dan/start"), "Someone left me a plan on this project. Find it and implement it. If anything's unclear, ask whoever wrote it, but don't wait for an answer. Commit, don't push."),
+  ]);
+  await ada.call("check_in", { repository: "acme/comet", branch: "ada/tail", doing: "Drawing the comet's tail" });
+  await ada.call("say", { repository: "acme/comet", branch: "ada/tail", title: "Colors of the tail", text: "@carol should the tail fade to blue or white?" });
+  await carol.call("look", { repository: "acme/comet" });
+  await Promise.all([
+    run("5-other-projects", carol, checkOut("carol2", "carol/jitter"), "What's going on across my projects right now, and does anything wait for me? Answer in at most 8 lines."),
+    run("6-answers", ada, checkOut("ada2", "ada/durations"), "Check if anyone needs something from me on this project, and answer them."),
+  ]);
+  console.log((await bob.call("look")).text);
+  console.log(folder);
+});

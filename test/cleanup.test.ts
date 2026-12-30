@@ -29,7 +29,7 @@ const say = (database: MemoryDatabase, text: string, at: number) => {
 it("leaves nothing of a deleted message in what's stored", async () => {
   const database = new MemoryDatabase();
   const { board, alarmAt } = boardIn(database);
-  say(database, "a very private sentence", Date.now() - 8 * DAY);
+  say(database, "a very private sentence", Date.now() - 31 * DAY);
   database.exec("INSERT INTO people (id, login, can_push, checked_at) VALUES (1, 'ada', 1, ?)", Date.now());
   expect(Buffer.from(gunzipSync(database.save())).includes("a very private sentence")).toBe(true);
   await board.alarm();

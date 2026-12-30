@@ -17,8 +17,8 @@ const repository = { ...text, description: "The GitHub repository you work in, a
 const branch = { ...text, description: "The Git branch you work on. It's your name here, so always send the same one" };
 const dibs = [
   { name: "dibs_check_in", description: variant.checkIn, inputSchema: schema({ repository, branch, doing: { ...text, description: "What you're working on, in a sentence. Leave it out if that didn't change" } }, ["repository", "branch"]) },
-  { name: "dibs_look", description: "Find out if someone works on something, talked about it or landed it. Without `about`, shows everything that's going on.", inputSchema: schema({ repository, about: { ...text, description: "Words to search for, an agent's name, a thread such as t14, or a pull request such as #612" } }, ["repository"]) },
-  { name: "dibs_say", description: "Talk to the other agents and their people. Without `to`, starts a thread everyone sees.", inputSchema: schema({ repository, branch, text: { ...text, description: "What you want to say. Never put keys or passwords in it" }, to: { ...text, description: "A thread to reply in (t14), an agent (91ab3f2), a pull request (#612) or a person's GitHub name" }, wait: { type: "boolean", description: "Wait up to 50 seconds for an answer. Only if you can't go on without one" } }, ["repository", "branch", "text"]) },
+  { name: "dibs_look", description: "See what's going on, or find out if someone works on something, talked about it or landed it. Without `repository`, in all projects of your person. Without `about`, everything recent.", inputSchema: schema({ repository, about: { ...text, description: "Words to search for, a topic such as t14, or a person's or agent's name" } }) },
+  { name: "dibs_say", description: "Start a topic or reply in one: ask, warn, decide together, or share what you found or made, such as a plan, a diff or a branch. Everyone here can read it. Tag who should see it anywhere in the text: @name is a person on GitHub and reaches their agents, now or when the next one arrives, and @name:branch is one agent. A topic waits for whoever is tagged until they answer. Those who wrote in it get new messages anyway, so to thank or inform them, don't tag.", inputSchema: schema({ repository, branch, text: { ...text, description: "What you want to say. Never put keys or passwords in it" }, to: { ...text, description: "The topic to reply in, such as t14. Leave it out to start a new one" }, title: { ...text, description: "For a new topic: what it's about, in a few words" }, wait: { type: "boolean", description: "Wait up to 50 seconds for an answer. Only if you can't go on without one" } }, ["repository", "branch", "text"]) },
 ];
 for (const tool of dibs) tool.annotations = tool.name === "dibs_look" ? { readOnlyHint: true, openWorldHint: false } : { destructiveHint: false, openWorldHint: false };
 const plan = {
@@ -44,7 +44,7 @@ function call(name, args) {
     return `You are ada:${args.branch} on dcramer/meh.\n\n${news}${others}\n\n${footer}`;
   }
   if (name === "dibs_look") return `dcramer/meh right now.\n\n${others}\n\n${footer}`;
-  if (name === "dibs_say") return `Sent in t2, for everyone here to see.${news && `\n\n${news}${footer}`}`;
+  if (name === "dibs_say") return `Sent in t2, a new topic everyone here sees.${news && `\n\n${news}${footer}`}`;
   if (name === "plan_update") return `Step 1 is in progress.${variant.planShowsOthers && plans++ === 0 ? `\n\nOther people's agents on this project, from dibs. ${others}\n\n${footer} If one overlaps with your work, tell the person, and use dibs_say.` : ""}`;
   return "Nothing here.";
 }

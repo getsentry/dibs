@@ -8,7 +8,6 @@ const PAGE = 100;
 const MOST_INSTALLATIONS = 12;
 const MOST_PAGES = 3;
 const LARGEST_ANSWER = 12_000_000;
-const INSIDERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 export class SignInExpired extends Error {}
 export class NotInstalled extends Error {}
@@ -47,14 +46,6 @@ export interface File {
   path: string;
   sha: string;
   size: number;
-}
-
-export interface PullRequest {
-  number: number;
-  author: User;
-  title: string | null;
-  branch: string | null;
-  updatedAt: number;
 }
 
 export function authorizeUrl(clientId: string, callback: string, state: string, challenge: string): string {
@@ -203,16 +194,6 @@ export class RepositoryApp {
     }));
   }
 
-  async readPullRequests(): Promise<PullRequest[]> {
-    const path = `/repositories/${this.id}/pulls?state=open&sort=updated&direction=desc&per_page=50`;
-    return (((await this.get(path)) ?? []) as any[]).map(asPullRequest);
-  }
-
-  async readPullRequest(number: number): Promise<PullRequest | null> {
-    const found = await this.get(`/repositories/${this.id}/pulls/${number}`);
-    return found ? asPullRequest(found) : null;
-  }
-
   async listFiles(): Promise<File[]> {
     const found = (await this.get(`/repositories/${this.id}/git/trees/HEAD?recursive=1`)) as { tree?: any[] } | null;
     return (found?.tree ?? []).filter(({ type, mode }) => type === "blob" && mode !== "120000").map(({ path, sha, size }) => ({ path: String(path), sha: String(sha), size: Number(size) }));
@@ -263,19 +244,6 @@ async function signJwt({ clientId, privateKey }: Credentials): Promise<string> {
 
 export function base64url(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function asPullRequest(found: any): PullRequest {
-  const isInsideBranch = found.head?.repo?.id !== undefined && found.head.repo.id === found.base?.repo?.id;
-  const isInsider = INSIDERS.has(found.author_association) || found.user?.type === "Bot";
-  const isFromInside = isInsideBranch && isInsider;
-  return {
-    number: Number(found.number),
-    author: found.user ? asUser(found.user) : { id: 0, login: "ghost" },
-    title: isFromInside ? String(found.title) : null,
-    branch: isFromInside ? String(found.head.ref) : null,
-    updatedAt: Date.parse(found.updated_at) || 0,
-  };
 }
 
 function asUser(found: unknown): User {
