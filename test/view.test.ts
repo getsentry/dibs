@@ -93,11 +93,12 @@ it("shows the landing page at / when signed out, with this server's address", as
   expect(page).toContain('href="/sign-in"');
   expect(page).toContain("Sign in with GitHub");
   expect(page).toContain('href="https://meh.tools/docs/dibs/"');
-  expect(page).toContain('href="https://github.com/dcramer/meh/tree/main/dibs"');
+  expect(page).toContain("https://meh.tools/docs/dibs/#running-your-own");
+  expect(page).toContain('href="https://github.com/gricha/dibs"');
   expect(page).toContain("Example board");
   expect(page).toContain(`claude mcp add --transport http dibs ${address}`);
   expect(page).toContain(`codex mcp add dibs --url ${address}`);
-  expect(page).toContain("Settings &gt; Connectors");
+  expect(page).toContain("Settings &gt; Extensions");
 });
 
 it("shows the plain sign-in page for /owner/name when signed out, alike whether it exists or not", async () => {

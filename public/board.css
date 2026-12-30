@@ -214,6 +214,9 @@ img.logo{background:#fff}
 .command code{font:inherit;user-select:all}
 .client-note{font-size:15px;line-height:1.5;color:var(--muted)}
 .client-note strong{color:var(--ink);font-weight:600}
+.command+.client-note{margin-top:9px}
+.client-note code{color:var(--ink);font-size:.92em}
+.after-setup{margin-top:28px;max-width:62ch;font-size:16px;line-height:1.58}
 .trust-copy{margin-top:22px;max-width:62ch;display:grid;gap:14px;font-size:16px;line-height:1.58}
 .landing-foot{border-top:1px solid var(--line);padding-block:24px 40px;font-size:14px;line-height:1.5;color:var(--muted)}
 .landing-foot a{color:var(--ink);text-decoration:underline;text-underline-offset:4px}

@@ -46,10 +46,11 @@ export async function sumUp(env: Env, person: Person, name: string) {
     url: new URL(`/${repository}`, env.PUBLIC_URL).toString(),
     you: you.login,
     agents: agents.map(({ person, login, name, isGuest, doing, at, pullRequest }) => ({ name, login, isYou: person === you.id, isGuest, doing, at, pullRequest })),
-    threads: threads.slice(0, SUMMED_UP_THREADS).map(({ id, about, awaitsYou, total, messages }) => ({
+    threads: threads.slice(0, SUMMED_UP_THREADS).map(({ id, about, awaitsYou, yourBranches, total, messages }) => ({
       id,
       about,
       awaitsYou,
+      yourBranches,
       total,
       messages: messages.slice(-SUMMED_UP_MESSAGES).map(({ name, text, at }) => ({ name, text: shorten(text, SUMMED_UP_LETTERS), at })),
     })),

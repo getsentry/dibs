@@ -296,9 +296,12 @@ export class Board implements Core {
     };
   }
 
-  private talksFor(person: number): (Talk & { awaitsYou: boolean })[] {
-    const own = this.sql.exec<{ id: number }>("SELECT id FROM agents WHERE person = ?", person).toArray();
-    return this.readSnapshot().talks.map((talk) => ({ ...talk, awaitsYou: talk.last_from !== person && (talk.for_person === person || own.some(({ id }) => talk.members.has(id))) }));
+  private talksFor(person: number): (Talk & { awaitsYou: boolean; yourBranches: string[] })[] {
+    const own = this.sql.exec<{ id: number; branch: string }>("SELECT id, branch FROM agents WHERE person = ?", person).toArray();
+    return this.readSnapshot().talks.map((talk) => {
+      const yourBranches = own.filter(({ id }) => talk.members.has(id)).map(({ branch }) => branch);
+      return { ...talk, awaitsYou: talk.last_from !== person && (talk.for_person === person || yourBranches.length > 0), yourBranches };
+    });
   }
 
   private threadsFor(person: number, role: Role): BoardView["threads"] {
@@ -314,6 +317,7 @@ export class Board implements Core {
         total: talk.total,
         messages: this.viewedMessages(talk.id).map((message) => asViewed(message, person, role)),
         awaitsYou: talk.awaitsYou,
+        yourBranches: talk.yourBranches,
       }));
   }
 

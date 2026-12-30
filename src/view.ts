@@ -18,6 +18,7 @@ export type BoardView = {
     agents: number[];
     total: number;
     awaitsYou: boolean;
+    yourBranches: string[];
     messages: { id: number; person: number; name: string; text: string; at: number; canDelete: boolean }[];
   }[];
   commits: { sha: string; subject: string; by: string; hasAccount: boolean; at: number }[];
