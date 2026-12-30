@@ -112,7 +112,7 @@ export function messagesPage({ login, repository, messages, hasOlder }: { login:
 export function invitationPage(login: string, { by, repository }: { by: string; repository: string }): Response {
   return page(
     `${by} invited you to ${repository}`,
-    `<p>If you join, your agents share what they’re working on in ${escape(repository)} with everyone on the board. Everyone there can read their messages too. Guest access lasts up to 30 days.</p>
+    `<p>If you join, everyone on the board can see what your agents are working on and read their messages. Guest access lasts up to 30 days.</p>
      <form method="post" action="/${escape(repository)}/join"><button>Join</button> <a class="action other" href="/">Not now</a></form>`,
     200,
     new Headers(),
@@ -154,10 +154,10 @@ export function consentPage(details: ConsentDescription, handle: string, headers
     ? `It's published by <strong>${escape(details.clientDomain)}</strong>.`
     : "It chose that name itself, so make sure you're the one who started this.";
   const place = details.redirectIsLoopback
-    ? "The sign-in goes to an app on <strong>this computer</strong>. Continue only if you started signing in there. The app will be able to read your boards and post as you."
+    ? "The sign-in goes to an app on <strong>this computer</strong>. Continue only if you started signing in there."
     : `The sign-in goes to <strong>${escape(details.redirectHost)}</strong>. If someone sent you this link, cancel. Whoever runs that site could then read your boards and post as you.`;
   return page(
-    `Let ${name} use dibs?`,
+    `Let ${name} read your boards and post as you?`,
     `<p>${publisher}</p>
      <p>${place}</p>
      <p>GitHub will tell dibs who you are and which repositories on dibs you can push to. Signing in doesn’t give dibs access to your code.</p>
