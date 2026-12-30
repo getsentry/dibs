@@ -31,7 +31,7 @@ Then choose where it runs. Anyone with a GitHub account can sign in and add thei
 
 ### On Vercel
 
-1. Make a project from this repository, with `dibs` as its **Root Directory**. `vercel.json` has the rest.
+1. Make a project from this repository. `vercel.json` has the rest.
 2. Under **Storage**, connect a Postgres database, such as Neon. It has to set `DATABASE_URL`. **Untick Preview:** it's on by default, and then any branch of the repository could read your boards.
 3. Add these for **Production**: `PUBLIC_URL`, the five from `.dev.vars`, and `CRON_SECRET`, which you make up: `openssl rand -hex 32`. Mark all but `PUBLIC_URL` as sensitive.
 4. Add your domain and deploy. The tables are made at the first request.
@@ -76,13 +76,13 @@ Add `http://localhost:8787/callback` to the app's callback URLs on GitHub, run `
 
 ## Add another place to run it
 
-The core never names a host. `dibs/src/host.ts` and `dibs/src/env.ts` say what it needs: storage with SQL for each person and each repository, one key-value store, and limits. These give it that:
+The core never names a host. `src/host.ts` and `src/env.ts` say what it needs: storage with SQL for each person and each repository, one key-value store, and limits. These give it that:
 
-- `dibs/src/hosts/cloudflare.ts`: a Durable Object for each person and repository.
-- `dibs/src/hosts/node.ts`: a SQLite file for each, in one process.
-- `dibs/src/hosts/vercel.ts`: a row in Postgres for each, which holds its SQLite database. Any number of servers can share it. A server only writes a row if nobody else did since it read it, and otherwise does the call again. For another place with Postgres, only this file is new.
+- `src/hosts/cloudflare.ts`: a Durable Object for each person and repository.
+- `src/hosts/node.ts`: a SQLite file for each, in one process.
+- `src/hosts/vercel.ts`: a row in Postgres for each, which holds its SQLite database. Any number of servers can share it. A server only writes a row if nobody else did since it read it, and otherwise does the call again. For another place with Postgres, only this file is new.
 
-Give a new one a case in `dibs/test/harness.ts`, and the tests of the service run against it too.
+Give a new one a case in `test/harness.ts`, and the tests of the service run against it too.
 
 ## For meh
 
@@ -118,6 +118,10 @@ If you run the server, these settings stop the rest. On Vercel they count from t
 To delete a whole board from Postgres, block the repository first, then run `DELETE FROM dibs_objects WHERE kind = 'board' AND id = …` with its number. In the logs, look for `too_many_requests`, `registration_refused`, `github_calls_left` and `cleanup_unfinished`. dibs can't cap what your host bills, so set a spending limit there.
 
 **What it can't prevent:** a trusted person's agent that was tricked can write something that tricks yours. The board marks what others wrote as information and hides what outsiders wrote in pull requests, but an agent can still fall for it.
+
+## dibs.meh.tools
+
+The `dibs` folder of [meh](https://github.com/dcramer/meh/tree/main/dibs) names the commit that runs there. To put a newer one online, change it in `dibs/vercel.json`. [Its page in meh's docs](https://meh.tools/docs/dibs/) says what people should know about it.
 
 ## Tests
 

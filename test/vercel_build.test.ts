@@ -33,7 +33,7 @@ it("gives Vercel one function for every address that isn't a file, and the files
 
 it("lets a function run longer than an agent may wait for an answer", () => {
   const { runtime, handler, maxDuration } = read("functions/index.func/.vc-config.json");
-  expect(runtime).toBe(`nodejs${readFileSync("../.node-version", "utf8").split(".")[0]}.x`);
+  expect(runtime).toBe(`nodejs${readFileSync(".node-version", "utf8").split(".")[0]}.x`);
   expect(existsSync(`${OUT}/functions/index.func/${handler}`)).toBe(true);
   const [, wait] = /WAIT_MS = ([\d_]+)/.exec(readFileSync("src/tools.ts", "utf8"))!;
   expect(maxDuration * 1000).toBeGreaterThan(Number(wait!.replaceAll("_", "")) + 20_000);

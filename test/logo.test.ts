@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { findLogo, readLogo } from "../src/logo.ts";
 import { type Account, Browser, startBoard, type TestBoard } from "./harness.ts";
@@ -80,12 +78,4 @@ it("only passes on what is a picture", () => {
   expect(read(SVG)).toBe("image/svg+xml");
   expect(read("<html><script>1</script><svg></svg></html>")).toBeUndefined();
   expect(read('<!DOCTYPE svg [<!ENTITY a "aa">]><svg>&a;</svg>')).toBeUndefined();
-});
-
-it("looks where meh does", () => {
-  const listed = (path: string, name: string) =>
-    [...(new RegExp(`const ${name}[^=]*= &?\\[([\\s\\S]*?)\\];`).exec(readFileSync(join(import.meta.dirname, path), "utf8"))?.[1] ?? "").matchAll(/"([^"]*)"/g)].map(([, one]) => one);
-  const meh = "../../crates/mehd/src/repository/project_icon.rs";
-  expect(listed("../src/logo.ts", "FOLDERS")).toEqual(listed(meh, "BASE_WEB_DIRS"));
-  expect(listed("../src/logo.ts", "NAMES")).toEqual(listed(meh, "EXACT_ICON_FILES"));
 });
