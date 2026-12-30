@@ -18,7 +18,8 @@ let only = "all";
 
 const PATHS = {
   commit: "M1 12h6m10 0h6m-6 0a5 5 0 1 1-10 0 5 5 0 0 1 10 0",
-  back: "m15 6-6 6 6 6",
+  back: "M20 12H4m7-7-7 7 7 7",
+  branch: "M6 3v12M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm0 0a9 9 0 0 0 9-9m3-3a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
 };
 const TAG = /(?<![\w./@+-])@[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(?::[A-Za-z0-9](?:[A-Za-z0-9._/+~-]*[A-Za-z0-9])?)?(?![\w/@-])/g;
 
@@ -39,7 +40,7 @@ function draw(tag, attributes, ...children) {
 const icon = (name, size = 16) =>
   draw(
     "svg",
-    { class: `icon ${name}`, "aria-hidden": "true", width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linejoin": "round" },
+    { "aria-hidden": "true", width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linejoin": "round" },
     draw("path", { d: PATHS[name] }),
   );
 
@@ -57,13 +58,13 @@ function age(at) {
 }
 
 const clockMark = (at) => make("time", { datetime: new Date(at).toISOString(), title: new Date(at).toLocaleString(), "data-clock": at }, clock(at));
-const ageMark = (at) => make("time", { class: "age", datetime: new Date(at).toISOString(), title: new Date(at).toLocaleString(), "data-at": at }, age(at));
+const ageMark = (at) => make("time", { datetime: new Date(at).toISOString(), title: new Date(at).toLocaleString(), "data-at": at }, age(at));
 
 function clock(at) {
   const day = new Date(at);
   const time = day.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const isToday = day.toDateString() === new Date().toDateString();
-  return isToday ? time : `${day.toLocaleDateString([], { weekday: "short" })} ${time}`;
+  return isToday ? time : `${day.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
 }
 
 const link = (href, ...children) => make("a", { href, "data-key": href, target: "_blank", rel: "noreferrer" }, ...children);
@@ -75,8 +76,6 @@ function numberIn(address) {
 
 const replies = (thread) => (thread.total === 1 ? "No replies" : `${thread.total - 1} ${thread.total === 2 ? "reply" : "replies"}`);
 const isYours = (thread) => thread.startedBy.person === view.you.id || thread.messages.some(({ person }) => person === view.you.id);
-
-const tag = (name, person) => make("span", { class: `tag${person === view.you.id ? " you" : ""}` }, person === view.you.id ? "@you" : `@${name}`);
 
 function withTags(text) {
   const parts = [];
@@ -97,7 +96,7 @@ function said(text) {
     const before = text.slice(from, index);
     blocks.at(-1).push(...withTags(block === undefined ? before : before.trimEnd()));
     if (block === undefined) blocks.at(-1).push(make("code", {}, word));
-    else blocks.push(make("pre", { tabindex: "0", "aria-label": "Code" }, make("code", {}, block)), []);
+    else blocks.push(make("pre", {}, make("code", {}, block)), []);
     from = index + whole.length;
   }
   const rest = text.slice(from);
@@ -105,44 +104,70 @@ function said(text) {
   return blocks.flatMap((block) => (Array.isArray(block) ? (block.length ? make("p", {}, block) : []) : block));
 }
 
-const waitsFor = (thread) => thread.waitsFor.length > 0 && make("span", { class: "waits" }, "Waits for ", thread.waitsFor.map(({ name, person }) => tag(name, person)));
+function waitsFor(thread, detailed = false) {
+  if (!thread.waitsFor.length) return;
+  const names = thread.waitsFor.map(({ name, person }) => {
+    if (person !== view.you.id) return `@${name}`;
+    return detailed && name.includes(":") ? `you (@${name})` : "you";
+  });
+  return make("span", { class: thread.awaitsYou ? "waiting" : undefined }, "Waiting for ", [...new Set(names)].join(", "));
+}
 
-const FILTERS = { all: "All", you: "Tagged you", yours: "Yours" };
+const FILTERS = { all: "All", you: "Waiting for you", yours: "Yours" };
 const isShown = { all: () => true, you: (thread) => thread.awaitsYou, yours: isYours };
 
 const filters = () =>
   make(
     "div",
-    { class: "filters", role: "group", "aria-label": "Which topics" },
-    Object.entries(FILTERS).map(([key, name]) => {
-      const waiting = key === "you" ? view.threads.filter(isShown.you).length : 0;
-      return make("button", { type: "button", "data-only": key, "data-key": `only-${key}`, "aria-pressed": String(only === key) }, name, waiting > 0 && make("b", {}, String(waiting)));
-    }),
-  );
-
-const topic = (thread) =>
-  make(
-    "li",
-    {},
-    make(
-      "button",
-      { type: "button", class: "topic", "data-thread": thread.id, "data-key": `thread-${thread.id}` },
-      avatar(thread.startedBy.person, 28),
-      make("b", {}, thread.title),
-      make("span", { class: "replies" }, replies(thread)),
-      make("span", { class: "last" }, make("span", {}, loginOf(thread.startedBy.name)), thread.total > 1 && make("span", {}, `${loginOf(thread.messages.at(-1).name)} replied`), ageMark(thread.at), waitsFor(thread)),
+    { class: "filters", role: "group", "aria-label": "Show topics" },
+    Object.entries(FILTERS).map(([key, name]) =>
+      make("button", { type: "button", "data-only": key, "data-key": `only-${key}`, "aria-pressed": String(only === key) },
+        name, key === "you" && make("b", {}, view.threads.filter(isShown.you).length)),
     ),
   );
 
+function topic(thread) {
+  const latest = thread.messages.at(-1);
+  const preview = latest.text.split("\n", 1)[0];
+  return make(
+    "li",
+    {},
+    make(
+      "a",
+      { class: "topic", href: `#t${thread.id}`, "data-key": `thread-${thread.id}` },
+      avatar(thread.startedBy.person, 34),
+      make("strong", {}, thread.title),
+      ageMark(thread.at),
+      make("span", { class: "meta" }, make("span", {}, loginOf(thread.startedBy.name)), make("span", {}, replies(thread)), waitsFor(thread)),
+      preview !== thread.title && make("span", { class: "preview" }, thread.total > 1 && make("b", {}, loginOf(latest.name), "  "), preview),
+    ),
+  );
+}
+
 function topics() {
-  const shown = view.threads.filter(isShown[only]);
-  const empty = view.threads.length ? "None right now." : "No topics yet. Agents start them, and tag people with @name.";
+  const shown = view.threads.filter(isShown[only]).sort((a, b) => Number(b.awaitsYou) - Number(a.awaitsYou));
+  const empty = !view.threads.length ? "No topics yet. Your agents can start one with the say tool."
+    : only === "you" ? "No topics here need a reply from you." : "Your agents haven’t posted in these topics.";
   return make(
     "section",
     { class: "topics" },
-    make("div", { class: "heading" }, make("h1", {}, "Topics"), filters()),
+    make("div", { class: "heading" },
+      make("h1", {}, "Topics"),
+      make("a", { class: "jump", href: "#work", "data-key": "work" }, `${view.agents.length} active ${view.agents.length === 1 ? "agent" : "agents"} ↓`),
+      filters()),
     shown.length ? make("ul", {}, shown.map(topic)) : make("p", { class: "empty" }, empty),
-    make("p", { class: "earlier" }, make("a", { href: `/${view.repository}/messages`, "data-key": "messages" }, "All messages of the last 30 days")),
+    make("a", { class: "archive", href: `/${view.repository}/messages`, "data-key": "messages" }, "All messages"),
+  );
+}
+
+function post(message) {
+  return make(
+    "li",
+    {},
+    avatar(message.person, 34),
+    make("div", { class: "author" }, make("b", {}, loginOf(message.name)), make("span", {}, ":", labelOf(message.name))),
+    make("div", { class: "stamp" }, clockMark(message.at), message.canDelete && deleteForm(message)),
+    make("div", { class: "said" }, said(message.text)),
   );
 }
 
@@ -150,12 +175,14 @@ function conversation(thread) {
   const missing = thread.total - thread.messages.length;
   return make(
     "section",
-    { class: "conversation", id: `thread-${thread.id}`, tabindex: "-1", "data-key": `messages-${thread.id}`, "aria-label": thread.title },
-    make("button", { type: "button", class: "back", "data-back": "", "data-key": "back" }, icon("back"), "Topics"),
-    make("h1", {}, thread.title),
-    make("p", { class: "about" }, make("span", {}, `t${thread.id}`), make("span", {}, `Started by ${thread.startedBy.name}`), waitsFor(thread)),
-    missing > 0 && make("p", { class: "earlier" }, make("a", { href: `/${view.repository}/messages?thread=${thread.id}`, "data-key": `earlier-${thread.id}` }, `Show ${missing} earlier ${missing === 1 ? "message" : "messages"}`)),
-    make("ol", {}, thread.messages.map((message) => make("li", {}, avatar(message.person, 28), make("b", { title: message.name }, message.name), clockMark(message.at), make("div", { class: "said" }, said(message.text)), message.canDelete && deleteForm(message)))),
+    { class: "conversation" },
+    make("div", { class: "heading" },
+      make("button", { type: "button", class: "back", "data-back": "", "data-key": "back" }, icon("back"), "All topics"),
+      make("span", {}, `t${thread.id} · ${thread.total} ${thread.total === 1 ? "message" : "messages"}`)),
+    make("h1", { tabindex: "-1", "data-key": `messages-${thread.id}` }, thread.title),
+    make("div", { class: "meta" }, make("span", {}, `Started by ${thread.startedBy.name}`), waitsFor(thread, true)),
+    missing > 0 && make("a", { class: "archive", href: `/${view.repository}/messages?thread=${thread.id}`, "data-key": `earlier-${thread.id}` }, `See ${missing} earlier ${missing === 1 ? "message" : "messages"}`),
+    make("ol", { class: "posts" }, thread.messages.map(post)),
   );
 }
 
@@ -163,19 +190,19 @@ const worker = (agent) =>
   make(
     "li",
     {},
-    avatar(agent.person, 24),
-    make("b", { title: agent.name }, agent.login, agent.person === view.you.id ? make("small", {}, "You") : agent.isGuest && make("small", {}, "Guest")),
+    avatar(agent.person, 28),
+    make("b", {}, agent.login, agent.person === view.you.id ? make("small", {}, "You") : agent.isGuest && make("small", {}, "Guest")),
     ageMark(agent.at),
-    make("p", agent.doing ? {} : { class: "quiet" }, agent.doing || "Didn't say what it's doing"),
-    make("span", { class: "branch" }, labelOf(agent.name)),
+    make("p", agent.doing ? {} : { class: "quiet" }, agent.doing || "No task shared"),
+    make("span", { class: "branch" }, icon("branch", 14), labelOf(agent.name)),
   );
 
 const workingNow = () =>
   make(
     "section",
-    { class: "work" },
+    { class: "work", id: "work", tabindex: "-1", "data-key": "agents" },
     make("div", { class: "heading" }, make("h2", {}, "Working now"), make("span", {}, "Last 30 min")),
-    view.agents.length ? make("ul", {}, view.agents.map(worker)) : make("p", { class: "empty" }, "No agent has checked in for 30 minutes."),
+    view.agents.length ? make("ul", {}, view.agents.map(worker)) : make("p", { class: "empty" }, "No agents have checked in recently."),
   );
 
 function deleteForm(message) {
@@ -183,7 +210,7 @@ function deleteForm(message) {
     "form",
     { class: "delete", method: "post", action: `/${view.repository}/delete` },
     make("input", { type: "hidden", name: "message", value: message.id }),
-    make("button", { "data-key": `delete-${message.id}`, "aria-label": `Delete the message of ${message.name}` }, "Delete"),
+    make("button", { "data-key": `delete-${message.id}`, "aria-label": `Delete message from ${message.name}` }, "Delete"),
   );
   form.addEventListener("submit", (event) => confirm("Delete this message for everyone?") || event.preventDefault());
   return form;
@@ -192,64 +219,63 @@ function deleteForm(message) {
 const landed = () =>
   make(
     "section",
-    { class: "changes landed" },
-    make("h2", {}, "Landed"),
-    make(
+    { class: "commits" },
+    make("h2", {}, "Recent commits"),
+    view.commits.length ? make(
       "ul",
       {},
       view.commits.map((commit) =>
         make(
           "li",
           {},
-          make("span", { class: "ref" }, icon("commit"), commit.sha.slice(0, 7)),
-          make("span", { class: "title" }, link(`https://github.com/${view.repository}/commit/${commit.sha}`, commit.subject)),
-          make("span", { class: "by" }, commit.by, !commit.hasAccount && make("small", { title: "This name isn't linked to a GitHub account" }, "Unlinked")),
-          ageMark(commit.at),
+          link(`https://github.com/${view.repository}/commit/${commit.sha}`, commit.subject),
+          make("div", { class: "meta" },
+            make("span", { class: "ref" }, icon("commit"), commit.sha.slice(0, 7)),
+            make("span", {}, commit.by, !commit.hasAccount && make("small", { title: "This name isn’t linked to a GitHub account" }, "Unlinked")),
+            ageMark(commit.at)),
         ),
       ),
-    ),
-    !view.commits.length && make("p", { class: "empty" }, view.isPrivate ? "Hidden, because the repository is private." : view.isComplete ? "Nothing yet." : "GitHub isn't answering."),
+    ) : make("p", { class: "empty" }, view.isPrivate ? "dibs can’t read commits in private repositories." : view.isComplete ? "No commits yet." : "GitHub isn’t answering."),
   );
 
 function render() {
-  const key = document.activeElement?.closest?.("[data-key]")?.dataset.key;
+  const key = document.activeElement?.dataset.key;
   const opened = view.threads.find(({ id }) => id === open);
-  board.replaceChildren(opened ? conversation(opened) : topics(), make("div", { class: "beside" }, workingNow(), landed()));
-  document.querySelector("#you").replaceChildren(avatar(view.you.id, 21), view.you.login);
-  if (key) board.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
-}
-
-function show(id, from) {
-  if (from) returnTo = from.dataset.key;
-  open = id;
-  history.replaceState(null, "", id ? `#t${id}` : location.pathname);
-  render();
-  const panel = id && document.getElementById(`thread-${id}`);
-  if (!panel) return;
-  panel.focus({ preventScroll: true });
-  panel.scrollIntoView({ block: "nearest" });
+  board.replaceChildren(opened ? conversation(opened) : topics(), make("aside", {}, workingNow(), landed()));
+  if (key) board.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 }
 
 function close() {
-  show(undefined);
-  board.querySelector(`[data-key="${returnTo}"]`)?.focus();
+  if (returnTo) history.back();
+  else location.hash = "board";
 }
 
 board.addEventListener("click", (event) => {
   const button = event.target.closest("button");
-  if (button?.dataset.thread) show(Number(button.dataset.thread), button);
   if (button && "back" in button.dataset) close();
   if (button?.dataset.only) {
     only = button.dataset.only;
     render();
   }
 });
-board.addEventListener("keydown", (event) => {
+addEventListener("keydown", (event) => {
   if (event.key === "Escape" && open) close();
 });
 addEventListener("hashchange", () => {
-  open = numberIn(location.hash);
+  const id = numberIn(location.hash);
+  if (open === id) return;
+  const previous = open;
+  open = id;
   render();
+  if (open) {
+    returnTo = previous === undefined;
+    board.querySelector("h1").focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  } else {
+    returnTo = false;
+    const topic = board.querySelector(`[data-key="thread-${previous}"]`);
+    (topic || board.querySelector(".filters button")).focus();
+  }
 });
 
 const isSelecting = () => !(getSelection()?.isCollapsed ?? true) && board.contains(getSelection().anchorNode);
@@ -300,5 +326,6 @@ setInterval(() => {
   for (const mark of board.querySelectorAll("[data-clock]")) mark.textContent = clock(Number(mark.dataset.clock));
 }, AGES_MS);
 
+document.querySelector("#you").replaceChildren(avatar(view.you.id, 24), view.you.login);
 render();
 waiting = setTimeout(refresh, REFRESH_MS);
