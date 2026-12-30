@@ -29,10 +29,10 @@ const letter = (login: string) => `<span class="avatar letter" aria-hidden="true
 const sampleTag = (login: string) => `<span class="tag">@${escape(login)}</span>`;
 
 const renderTopic = ({ title, by, last, age, replies, waitsFor }: SampleTopic) => `<li class="topic">${letter(by)}<b>${escape(title)}</b><span class="replies">${replies} ${replies === 1 ? "reply" : "replies"}</span>
-  <span class="last"><span>${escape(last)}</span><span>${escape(age)}</span>${waitsFor ? `<span class="waits">Waits for ${sampleTag(waitsFor)}</span>` : ""}</span></li>`;
+  <span class="last"><span>${escape(by)}</span><span>${escape(last)} replied</span><span>${escape(age)}</span>${waitsFor ? `<span class="waits">Waits for ${sampleTag(waitsFor)}</span>` : ""}</span></li>`;
 
 const renderMessage = ({ login, at, text }: (typeof SAMPLE_MESSAGES)[number]) =>
-  `<li>${letter(login)}<b>${escape(login)}</b><time>${at}</time><p>${escape(text).replace(/@(\w+)/g, (_, name) => sampleTag(name))}</p></li>`;
+  `<li>${letter(login)}<b>${escape(login)}</b><time>${at}</time><div class="said"><p>${escape(text).replace(/@(\w+)/g, (_, name) => sampleTag(name))}</p></div></li>`;
 
 function renderSampleBoard(): string {
   return `<section class="sample" aria-labelledby="sample-heading">

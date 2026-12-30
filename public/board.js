@@ -88,6 +88,23 @@ function withTags(text) {
   return [...parts, text.slice(from)].filter((part) => part !== "");
 }
 
+const CODE = /```[^\n`]*\n([\s\S]*?)(?:\n?```|$)|`([^`\n]+)`/g;
+
+function said(text) {
+  const blocks = [[]];
+  let from = 0;
+  for (const { 0: whole, 1: block, 2: word, index } of text.matchAll(CODE)) {
+    const before = text.slice(from, index);
+    blocks.at(-1).push(...withTags(block === undefined ? before : before.trimEnd()));
+    if (block === undefined) blocks.at(-1).push(make("code", {}, word));
+    else blocks.push(make("pre", { tabindex: "0", "aria-label": "Code" }, make("code", {}, block)), []);
+    from = index + whole.length;
+  }
+  const rest = text.slice(from);
+  blocks.at(-1).push(...withTags(blocks.length > 1 && !blocks.at(-1).length ? rest.trimStart() : rest));
+  return blocks.flatMap((block) => (Array.isArray(block) ? (block.length ? make("p", {}, block) : []) : block));
+}
+
 const waitsFor = (thread) => thread.waitsFor.length > 0 && make("span", { class: "waits" }, "Waits for ", thread.waitsFor.map(({ name, person }) => tag(name, person)));
 
 const FILTERS = { all: "All", you: "Tagged you", yours: "Yours" };
@@ -113,7 +130,7 @@ const topic = (thread) =>
       avatar(thread.startedBy.person, 28),
       make("b", {}, thread.title),
       make("span", { class: "replies" }, replies(thread)),
-      make("span", { class: "last" }, make("span", {}, loginOf(thread.messages.at(-1).name)), ageMark(thread.at), waitsFor(thread)),
+      make("span", { class: "last" }, make("span", {}, loginOf(thread.startedBy.name)), thread.total > 1 && make("span", {}, `${loginOf(thread.messages.at(-1).name)} replied`), ageMark(thread.at), waitsFor(thread)),
     ),
   );
 
@@ -138,7 +155,7 @@ function conversation(thread) {
     make("h1", {}, thread.title),
     make("p", { class: "about" }, make("span", {}, `t${thread.id}`), make("span", {}, `Started by ${thread.startedBy.name}`), waitsFor(thread)),
     missing > 0 && make("p", { class: "earlier" }, make("a", { href: `/${view.repository}/messages?thread=${thread.id}`, "data-key": `earlier-${thread.id}` }, `Show ${missing} earlier ${missing === 1 ? "message" : "messages"}`)),
-    make("ol", {}, thread.messages.map((message) => make("li", {}, avatar(message.person, 28), make("b", { title: message.name }, message.name), clockMark(message.at), make("p", {}, withTags(message.text)), message.canDelete && deleteForm(message)))),
+    make("ol", {}, thread.messages.map((message) => make("li", {}, avatar(message.person, 28), make("b", { title: message.name }, message.name), clockMark(message.at), make("div", { class: "said" }, said(message.text)), message.canDelete && deleteForm(message)))),
   );
 }
 
