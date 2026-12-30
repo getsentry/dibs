@@ -90,6 +90,13 @@ export function homePage(home: { login: string; projects: Project[]; hidden: num
   );
 }
 
+function archivedText(text: string) {
+  return text
+    .split(/^```[^\n`]*\n([\s\S]*?)\n```$/m)
+    .map((part, index) => (index % 2 ? `<pre><code>${escape(part)}</code></pre>` : escape(part.trim())))
+    .join("");
+}
+
 export function messagesPage({ login, repository, messages, hasOlder }: { login: string; repository: string; messages: ListedMessage[]; hasOlder: boolean }, thread?: number): Response {
   const here = `/${escape(repository)}/messages`;
   const only = thread === undefined ? "" : `thread=${thread}&amp;`;
@@ -97,7 +104,7 @@ export function messagesPage({ login, repository, messages, hasOlder }: { login:
     (message) =>
       `<li><div><a href="${here}?thread=${message.thread}">t${message.thread}</a> <strong>${escape(message.name)}</strong> <small>${new Date(message.at).toISOString().slice(0, 16).replace("T", " ")} UTC</small></div>
        ${message.canDelete ? `<form method="post" action="/${escape(repository)}/delete"><input type="hidden" name="list" value="1"><input type="hidden" name="message" value="${message.id}"><button class="other" aria-label="Delete message from ${escape(message.name)}">Delete</button></form>` : ""}
-       <p>${escape(message.text)}</p></li>`,
+       <div class="said">${archivedText(message.text)}</div></li>`,
   );
   return page(
     thread === undefined ? `Messages on ${repository}` : `Topic t${thread} on ${repository}`,
@@ -155,7 +162,7 @@ export function consentPage(details: ConsentDescription, handle: string, headers
     : "This app chose its own name.";
   const place = details.redirectIsLoopback
     ? "Continue only if you started signing in from an app on <strong>this computer</strong>."
-    : `You’ll return to <strong>${escape(details.redirectHost)}</strong>. If someone sent you this link, cancel. Only continue if you trust that site.`;
+    : `You’ll return to <strong>${escape(details.redirectHost)}</strong>. If someone sent you this link, cancel. Continue only if you started signing in from that site.`;
   return page(
     `Let ${name} use dibs?`,
     `<p>${publisher} ${place}</p>

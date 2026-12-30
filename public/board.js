@@ -118,15 +118,21 @@ function waitsFor(thread, detailed = false) {
 const FILTERS = { all: "All", you: "Waiting for you", yours: "Yours" };
 const isShown = { all: () => true, you: (thread) => thread.awaitsYou, yours: isYours };
 
-const filters = () =>
-  make(
+function filters() {
+  const count = view.threads.filter(isShown.you).length;
+  return make(
     "div",
     { class: "filters", role: "group", "aria-label": "Show topics" },
     Object.entries(FILTERS).map(([key, name]) =>
-      make("button", { type: "button", "data-only": key, "data-key": `only-${key}`, "aria-pressed": String(only === key) },
-        name, key === "you" && make("b", {}, view.threads.filter(isShown.you).length)),
+      make(
+        "button",
+        { type: "button", "data-only": key, "data-key": `only-${key}`, "aria-pressed": String(only === key) },
+        name,
+        key === "you" && make("b", { class: count ? "pending" : undefined }, count),
+      ),
     ),
   );
+}
 
 function topic(thread) {
   const latest = thread.messages.at(-1);
@@ -154,10 +160,13 @@ function topics() {
   return make(
     "section",
     { class: "topics" },
-    make("div", { class: "heading" },
+    make(
+      "div",
+      { class: "heading" },
       make("h1", {}, "Topics"),
       make("a", { class: "jump", href: "#work", "data-key": "work" }, `${view.agents.length} active ${view.agents.length === 1 ? "agent" : "agents"} ↓`),
-      filters()),
+      filters(),
+    ),
     shown.length ? make("ul", {}, shown.map(topic)) : make("p", { class: "empty" }, empty),
     make("a", { class: "archive", href: `/${view.repository}/messages`, "data-key": "messages" }, "All messages"),
   );
@@ -166,7 +175,7 @@ function topics() {
 function post(message) {
   return make(
     "li",
-    {},
+    { "data-message": message.id },
     avatar(message.person, 34),
     make("div", { class: "author" }, make("b", {}, loginOf(message.name)), make("span", {}, ":", labelOf(message.name))),
     make("div", { class: "stamp" }, clockMark(message.at), message.canDelete && deleteForm(message)),
@@ -179,9 +188,12 @@ function conversation(thread) {
   return make(
     "section",
     { class: "conversation" },
-    make("div", { class: "heading" },
+    make(
+      "div",
+      { class: "heading" },
       make("button", { type: "button", class: "back", "data-back": "", "data-key": "back" }, icon("back"), "Back to topics"),
-      make("span", {}, `t${thread.id} · ${thread.total} ${thread.total === 1 ? "message" : "messages"}`)),
+      make("span", {}, `t${thread.id} · ${thread.total} ${thread.total === 1 ? "message" : "messages"}`),
+    ),
     make("h1", { tabindex: "-1", "data-key": `messages-${thread.id}` }, thread.title),
     make("div", { class: "meta" }, make("span", {}, `Started by ${loginOf(thread.startedBy.name)}`), waitsFor(thread, true)),
     missing > 0 && make("a", { class: "archive", href: `/${view.repository}/messages?thread=${thread.id}`, "data-key": `earlier-${thread.id}` }, `See ${missing} earlier ${missing === 1 ? "message" : "messages"}`),
@@ -251,7 +263,7 @@ function render() {
 
 function close() {
   if (fromBoard) history.back();
-  else location.hash = "board";
+  else location.replace("#board");
 }
 
 board.addEventListener("click", (event) => {
@@ -290,6 +302,19 @@ function say(isLive) {
   live.textContent = isLive ? "Live" : "Not live";
 }
 
+function update(text) {
+  const reading = [...board.querySelectorAll("[data-message]")].find((row) => row.getBoundingClientRect().bottom > 0);
+  const top = reading?.getBoundingClientRect().top;
+  view = JSON.parse(text);
+  shown = text;
+  changedAt = Date.now();
+  render();
+  if (reading && top <= 0) {
+    const row = board.querySelector(`[data-message="${reading.dataset.message}"]`);
+    if (row) window.scrollBy(0, row.getBoundingClientRect().top - top);
+  }
+}
+
 async function refresh() {
   clearTimeout(waiting);
   asking?.abort();
@@ -308,12 +333,7 @@ async function refresh() {
     const text = response.status === 304 ? shown : await response.text();
     if (mine !== asking) return;
     say(true);
-    if (text !== shown && !isSelecting()) {
-      view = JSON.parse(text);
-      shown = text;
-      changedAt = Date.now();
-      render();
-    }
+    if (text !== shown && !isSelecting()) update(text);
     if (text === shown) version = response.headers.get("ETag") ?? undefined;
     next = Date.now() - changedAt < QUIET_AFTER_MS ? REFRESH_MS : QUIET_REFRESH_MS;
   } catch {

@@ -152,6 +152,7 @@ nav a:hover, nav button:hover { text-decoration: underline; text-underline-offse
 .chapter p + p { margin-top: 14px }
 .chapter p + h3 { margin-top: 28px }
 .chapter h3 + p, .client p { margin-top: 8px }
+.chapter code { white-space: nowrap }
 .chapter a, .chapter strong { color: var(--ink) }
 .client, .check { margin-top: 24px }
 .client p { font-size: 1rem }
@@ -209,7 +210,7 @@ small, time { font-size: .875rem }
 .plain h2 { margin-top: 44px; font-size: 1.65rem }
 .plain p { margin-top: 14px; text-wrap: pretty }
 .plain .quiet { border-top: 1px solid var(--line); padding-top: 22px; margin-top: 32px; font-size: 1rem }
-.plain code { user-select: all }
+.plain p > code { user-select: all }
 .plain form, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 22px }
 .plain .other { background: var(--paper); color: var(--ink); border-color: var(--line) }
 .plain .other:hover { background: var(--tint) }
@@ -238,8 +239,9 @@ small, time { font-size: .875rem }
 .projects .repo { font-size: 1.125rem }
 .projects small { margin-top: 2px }
 .waiting { background: var(--mark); padding: 3px 8px; border-radius: 5px; font-size: .875rem }
+.messages pre { margin-block: 12px }
 .messages strong { font: bold .94rem/1.5 var(--mono) }
-.messages p { flex-basis: 100%; white-space: pre-wrap; font-size: 1rem; margin: 4px 0 }
+.messages .said { flex: 0 0 100%; font-size: 1rem; white-space: pre-wrap; margin: 4px 0 }
 @media (max-width: 600px) {
   .projects .waiting { grid-column: 2; justify-self: start }
   .projects a { grid-template-columns: auto minmax(0, 1fr) }
@@ -269,7 +271,8 @@ small, time { font-size: .875rem }
 }
 .filters button:hover { background: var(--tint) }
 .filters [aria-pressed=true], .filters [aria-pressed=true]:hover { background: var(--ink); color: var(--bg) }
-.filters b { padding: 0 6px; border-radius: 6px; background: var(--accent); color: #211e17; font-size: .84rem }
+.filters b { padding: 0 6px; border-radius: 6px; background: var(--tint); color: var(--body); font-size: .84rem }
+.filters .pending { background: var(--accent); color: #211e17 }
 .topics ul, .topics .empty, .conversation .posts { border: 1px solid var(--line); background: var(--paper); border-radius: 14px }
 .topics li + li, aside li + li { border-top: 1px solid var(--line) }
 .topic { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 6px 14px; padding: 18px 22px; text-decoration: none }
