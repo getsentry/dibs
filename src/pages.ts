@@ -71,7 +71,7 @@ const describeProject = ({ id, name, people, agents, waiting }: Project) => {
 export function homePage(home: { login: string; projects: Project[]; hidden: number; installUrl: string; toolsUrl: string; apps: { id: string; name: string; since: number; place: string | undefined }[]; hasMoreApps: boolean; contactUrl: string | undefined }): Response {
   const apps = home.apps.map(
     ({ id, name, since, place }) =>
-      `<li><strong>${escape(name)}</strong> <small>${place ? `unverified name, used ${escape(place)}, ` : ""}since ${dayOf(since)}</small>
+      `<li><div><strong>${escape(name)}</strong> <small>${place ? `unverified name, used ${escape(place)}, ` : ""}since ${dayOf(since)}</small></div>
        <form method="post" action="/apps"><input type="hidden" name="id" value="${escape(id)}"><button class="other">Remove</button></form></li>`,
   );
   const list = home.projects.length
@@ -95,7 +95,7 @@ export function messagesPage({ login, repository, messages, hasOlder }: { login:
   const only = thread === undefined ? "" : `thread=${thread}&amp;`;
   const rows = messages.map(
     (message) =>
-      `<li><a href="${here}?thread=${message.thread}">t${message.thread}</a> <strong>${escape(message.name)}</strong> <small>${new Date(message.at).toISOString().slice(0, 16).replace("T", " ")} UTC</small>
+      `<li><div><a href="${here}?thread=${message.thread}">t${message.thread}</a> <strong>${escape(message.name)}</strong> <small>${new Date(message.at).toISOString().slice(0, 16).replace("T", " ")} UTC</small></div>
        ${message.canDelete ? `<form method="post" action="/${escape(repository)}/delete"><input type="hidden" name="list" value="1"><input type="hidden" name="message" value="${message.id}"><button class="other" aria-label="Delete message from ${escape(message.name)}">Delete</button></form>` : ""}
        <p>${escape(message.text)}</p></li>`,
   );
@@ -186,14 +186,14 @@ export function guestsPage(
 ): Response {
   const rows = guests.map(
     (guest) =>
-      `<li><strong>${escape(guest.login)}</strong> <small>invited by ${escape(guest.added_by_login)}, until ${dayOf(guest.until)}${guest.accepted ? "" : ", not joined yet"}</small>
+      `<li><div><strong>${escape(guest.login)}</strong> <small>invited by ${escape(guest.added_by_login)}, until ${dayOf(guest.until)}${guest.accepted ? "" : ", not joined yet"}</small></div>
        <form method="post"><input type="hidden" name="remove" value="${guest.id}"><button class="other">Remove</button></form></li>`,
   );
   const namesakes = Map.groupBy(blocking?.people ?? [], ({ login }) => login.toLowerCase());
   const people = (blocking?.people ?? []).map(({ id, login, names }) => `<option value="${id}">${escape(login)}${namesakes.get(login.toLowerCase())!.length > 1 ? `, number ${id} at GitHub` : ""}${names.length ? `, before that ${escape(names.join(", "))}` : ""}</option>`);
   const out = (blocking?.blocked ?? []).map(
     (one) =>
-      `<li><strong>${escape(one.login)}</strong> <small>blocked by ${escape(one.by_login)}, ${dayOf(one.at)}</small>
+      `<li><div><strong>${escape(one.login)}</strong> <small>blocked by ${escape(one.by_login)}, ${dayOf(one.at)}</small></div>
        <form method="post"><input type="hidden" name="unblock" value="${one.id}"><button class="other">Unblock</button></form></li>`,
   );
   const blocks = `<h2>Blocked</h2>
@@ -203,8 +203,9 @@ export function guestsPage(
      <form method="post"><input name="block" aria-label="GitHub name to block" placeholder="GitHub name" required maxlength="39" autocomplete="off"> <button class="other">Block</button></form>`;
   return page(
     `Guests on ${repository}`,
-    `<p>People with push access already have access to this board. Guests can read and post for up to 30 days.</p>
-     <p>After you invite someone, send them <code>${escape(address)}</code> to join.</p>
+    `<p>Anyone who can push can already use this board. Guests can read and post for up to 30 days.</p>
+     <p>Send guests this link to join after you invite them.</p>
+     <p><code>${escape(address)}</code></p>
      ${notice ? `<p><strong>${escape(notice)}</strong></p>` : ""}
      ${rows.length ? `<ul>${rows.join("")}</ul>` : "<p>Nobody's invited.</p>"}
      <form method="post"><input name="add" aria-label="GitHub name to invite" placeholder="GitHub name" required maxlength="39" autocomplete="off"> <button>Invite</button></form>

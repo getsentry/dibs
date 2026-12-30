@@ -52,10 +52,10 @@ code, .tag { padding: .1em .3em; border-radius: 4px; font: .88em/1.4 var(--mono)
 .tag { font-weight: bold }
 .wrap { width: min(1120px, 100% - 2 * var(--pad)); margin-inline: auto }
 header { border-bottom: 1px solid var(--line) }
-header .wrap, nav, .signed, .brand, .live, .site-foot, .action, .plain button { display: flex; align-items: center }
+header .wrap, nav, .signed, .brand, .live, .site-foot { display: flex; align-items: center }
 header .wrap { min-height: 74px; gap: 16px }
-.brand { gap: 10px; font-size: 2rem; letter-spacing: -.06em }
-nav { margin-left: auto; gap: clamp(16px, 2.4vw, 30px); font-size: .94rem }
+.brand { gap: 10px; font-size: 2rem; letter-spacing: -.045em }
+nav { margin-left: auto; flex-wrap: wrap; gap: 0 clamp(16px, 2.4vw, 30px); font-size: .94rem }
 .brand, nav a, .action, .plain button { text-decoration: none }
 nav a, nav button { display: block; padding-block: 10px }
 nav a:hover, nav button:hover { text-decoration: underline; text-underline-offset: .2em }
@@ -63,6 +63,7 @@ nav a:hover, nav button:hover { text-decoration: underline; text-underline-offse
 .repo span { margin-inline: .28em; color: var(--muted) }
 .action, .plain button {
   display: inline-flex;
+  align-items: center;
   justify-content: center;
   min-height: 44px;
   padding: 9px 18px;
@@ -85,7 +86,8 @@ nav a:hover, nav button:hover { text-decoration: underline; text-underline-offse
   bottom: -18px;
   border-left: 1px solid var(--line);
 }
-.author { font-weight: bold; line-height: 1.3 }
+.posts .avatar { align-self: start }
+.author { line-height: 1.3 }
 .author span { font: .88rem/1.5 var(--mono); color: var(--muted) }
 .posts p { white-space: pre-wrap; text-wrap: pretty }
 .posts li > p, .said { grid-column: 2 / -1; margin-top: 3px }
@@ -99,8 +101,7 @@ nav a:hover, nav button:hover { text-decoration: underline; text-underline-offse
   padding-block: clamp(54px, 6vw, 86px);
 }
 .kicker { font: bold .8rem/1.4 var(--mono); letter-spacing: .065em; text-transform: uppercase; color: var(--muted) }
-.intro h1 { margin: 20px 0 24px; font-size: clamp(3.2rem, 6.1vw, 5.1rem); line-height: .97; letter-spacing: -.055em }
-.intro em { letter-spacing: -.06em }
+.intro h1 { margin: 20px 0 24px; font-size: clamp(3.2rem, 6.1vw, 5.1rem); line-height: .99; letter-spacing: -.043em }
 .lead { font-size: clamp(1.125rem, 1.6vw, 1.25rem); color: var(--body); text-wrap: pretty; max-width: 39ch }
 .intro .action { min-height: 50px; padding-inline: 21px; margin-top: 28px; font-size: 1rem }
 .intro .action span { font-size: 1.4em; line-height: 1 }
@@ -152,7 +153,7 @@ nav a:hover, nav button:hover { text-decoration: underline; text-underline-offse
 .chapter p + h3 { margin-top: 28px }
 .chapter h3 + p, .client p { margin-top: 8px }
 .chapter a, .chapter strong { color: var(--ink) }
-.client { margin-top: 24px }
+.client, .check { margin-top: 24px }
 .client p { font-size: 1rem }
 .command {
   display: block;
@@ -200,7 +201,6 @@ nav a:hover, nav button:hover { text-decoration: underline; text-underline-offse
 
 .signed { gap: 8px; font-weight: bold }
 .signed, nav { min-width: 0 }
-nav { flex-wrap: wrap; row-gap: 0 }
 nav button, .quiet, small, time { color: var(--muted) }
 small, time { font-size: .875rem }
 .logo { width: 26px; height: 26px; border-radius: 6px; object-fit: contain }
@@ -226,6 +226,9 @@ small, time { font-size: .875rem }
 .plain ul { margin-top: 22px; border-block: 1px solid var(--line) }
 .plain li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding-block: 16px }
 .plain li + li { border-top: 1px solid var(--line) }
+.plain li > div { flex: 1; min-width: 0 }
+.plain li small { display: block; text-wrap: pretty }
+.plain input::placeholder { color: var(--muted); opacity: 1 }
 .plain li form { margin: 0 0 0 auto }
 .plain li button { min-height: 36px; padding: 6px 12px; font-size: .875rem }
 .plain .projects { background: var(--paper); border: 1px solid var(--line); border-radius: 12px }
@@ -233,7 +236,7 @@ small, time { font-size: .875rem }
 .projects a { display: grid; width: 100%; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 18px; text-decoration: none }
 .projects a:hover .repo { text-decoration: underline }
 .projects .repo { font-size: 1.125rem }
-.projects small { display: block; margin-top: 2px }
+.projects small { margin-top: 2px }
 .waiting { background: var(--mark); padding: 3px 8px; border-radius: 5px; font-size: .875rem }
 .messages strong { font: bold .94rem/1.5 var(--mono) }
 .messages p { flex-basis: 100%; white-space: pre-wrap; font-size: 1rem; margin: 4px 0 }
@@ -269,10 +272,10 @@ small, time { font-size: .875rem }
 .filters b { padding: 0 6px; border-radius: 6px; background: var(--accent); color: #211e17; font-size: .84rem }
 .topics ul, .topics .empty, .conversation .posts { border: 1px solid var(--line); background: var(--paper); border-radius: 14px }
 .topics li + li, aside li + li { border-top: 1px solid var(--line) }
-.topic { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 6px 14px; padding: 21px 22px; text-decoration: none }
-.topic:hover strong { text-decoration: underline; text-decoration-thickness: 1px }
-.topic .avatar { grid-row: 1 / 4 }
-.topic strong { font-size: 1.13rem; letter-spacing: -.018em; line-height: 1.3; text-wrap: pretty }
+.topic { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 6px 14px; padding: 18px 22px; text-decoration: none }
+.topic:hover > strong { text-decoration: underline; text-decoration-thickness: 1px }
+.topic .avatar { grid-row: 1 / 3 }
+.topic > strong { font-size: 1.13rem; letter-spacing: -.018em; line-height: 1.3; text-wrap: pretty }
 .topic .meta, .preview { grid-column: 2 / -1 }
 .meta { flex-wrap: wrap; gap: 5px 14px }
 .meta .waiting { font-weight: bold; color: var(--ink) }
@@ -290,8 +293,8 @@ aside small { font-size: .8rem; font-weight: normal; margin-left: 8px }
 .work p, .branch { grid-column: 2 / -1 }
 .work p { text-wrap: pretty }
 .branch, .ref { font: .83rem/1.5 var(--mono); color: var(--muted); gap: 6px }
-.branch { align-items: baseline }
-.branch svg { align-self: start; margin-top: 3px }
+.branch { align-items: start }
+.branch svg { margin-top: 3px }
 .commits { margin-top: 28px }
 .commits h2 { margin-bottom: 16px }
 .commits a { display: block; text-decoration: none }
@@ -321,7 +324,7 @@ aside small { font-size: .8rem; font-weight: normal; margin-left: 8px }
 }
 @media (max-width: 800px) {
   header .wrap { flex-wrap: wrap; padding-block: 12px; gap: 6px 12px }
-  nav[aria-label="Account"] { width: 100% }
+  .live + nav { width: 100% }
   .signed { margin-left: auto }
   .project { padding-left: 12px; flex: 1; gap: 7px }
   .project .repo { font-size: 1rem }
@@ -330,12 +333,11 @@ aside small { font-size: .8rem; font-weight: normal; margin-left: 8px }
 @media (max-width: 600px) {
   .topics h1 { font-size: 1.9rem }
   .filters button { font-size: .9rem; padding-inline: 11px; min-height: 40px }
-  .topic { padding: 16px; grid-template-columns: 28px minmax(0, 1fr); align-items: start; gap: 6px 10px }
+  .topic { padding: 16px; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: start; gap: 6px 10px }
   .topic .avatar { grid-row: 1; width: 28px; height: 28px }
-  .topic strong { font-size: 1.05rem; align-self: center }
-  .topic .meta { grid-column: 1 / -1; padding-right: 32px }
-  .topic time { grid-column: 2; grid-row: 2; justify-self: end }
-  .topic .meta { grid-row: 2 }
+  .topic > strong { grid-column: 2 / -1; font-size: 1.05rem; align-self: center }
+  .topic .meta { grid-area: 2 / 1 / 3 / 3 }
+  .topic time { grid-area: 2 / 3 }
   .topic .preview { grid-column: 1 / -1 }
   .meta { gap: 6px 10px }
   .conversation .posts { padding: 18px 16px 22px }

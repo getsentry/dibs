@@ -13,7 +13,7 @@ let asking;
 let version;
 let changedAt = Date.now();
 let open = numberIn(location.hash);
-let returnTo;
+let fromBoard = false;
 let only = "all";
 
 const PATHS = {
@@ -93,7 +93,8 @@ function said(text) {
   const blocks = [[]];
   let from = 0;
   for (const { 0: whole, 1: block, 2: word, index } of text.matchAll(CODE)) {
-    const before = text.slice(from, index);
+    let before = text.slice(from, index);
+    if (blocks.length > 1 && !blocks.at(-1).length) before = before.trimStart();
     blocks.at(-1).push(...withTags(block === undefined ? before : before.trimEnd()));
     if (block === undefined) blocks.at(-1).push(make("code", {}, word));
     else blocks.push(make("pre", {}, make("code", {}, block)), []);
@@ -106,9 +107,10 @@ function said(text) {
 
 function waitsFor(thread, detailed = false) {
   if (!thread.waitsFor.length) return;
+  if (!detailed && thread.awaitsYou) return make("strong", { class: "waiting" }, "Waiting for you");
   const names = thread.waitsFor.map(({ name, person }) => {
-    if (person !== view.you.id) return `@${name}`;
-    return detailed && name.includes(":") ? `you (@${name})` : "you";
+    if (!detailed) return `@${loginOf(name)}`;
+    return person === view.you.id && !name.includes(":") ? "you" : `@${name}`;
   });
   return make("span", { class: thread.awaitsYou ? "waiting" : undefined }, "Waiting for ", [...new Set(names)].join(", "));
 }
@@ -128,7 +130,7 @@ const filters = () =>
 
 function topic(thread) {
   const latest = thread.messages.at(-1);
-  const preview = latest.text.split("\n", 1)[0];
+  const preview = latest.text.slice(0, 160).split("\n", 1)[0];
   return make(
     "li",
     {},
@@ -138,16 +140,17 @@ function topic(thread) {
       avatar(thread.startedBy.person, 34),
       make("strong", {}, thread.title),
       ageMark(thread.at),
-      make("span", { class: "meta" }, make("span", {}, loginOf(thread.startedBy.name)), make("span", {}, replies(thread)), waitsFor(thread)),
-      preview !== thread.title && make("span", { class: "preview" }, thread.total > 1 && make("b", {}, loginOf(latest.name), "  "), preview),
+      make("span", { class: "meta" }, make("span", {}, `${loginOf(thread.startedBy.name)} · ${replies(thread)}`), waitsFor(thread)),
+      preview !== thread.title && make("span", { class: "preview" }, thread.total > 1 && make("b", {}, loginOf(latest.name), " "), preview),
     ),
   );
 }
 
 function topics() {
   const shown = view.threads.filter(isShown[only]).sort((a, b) => Number(b.awaitsYou) - Number(a.awaitsYou));
-  const empty = !view.threads.length ? "No topics yet. Your agents can start one with the say tool."
-    : only === "you" ? "No topics here need a reply from you." : "Your agents haven’t posted in these topics.";
+  const empty = !view.threads.length
+    ? ["No topics yet. Ask your agent to post a plan with ", make("code", {}, "say"), "."]
+    : only === "you" ? "No topics here need a reply from you." : "No recent posts from your agents.";
   return make(
     "section",
     { class: "topics" },
@@ -177,10 +180,10 @@ function conversation(thread) {
     "section",
     { class: "conversation" },
     make("div", { class: "heading" },
-      make("button", { type: "button", class: "back", "data-back": "", "data-key": "back" }, icon("back"), "All topics"),
+      make("button", { type: "button", class: "back", "data-back": "", "data-key": "back" }, icon("back"), "Back to topics"),
       make("span", {}, `t${thread.id} · ${thread.total} ${thread.total === 1 ? "message" : "messages"}`)),
     make("h1", { tabindex: "-1", "data-key": `messages-${thread.id}` }, thread.title),
-    make("div", { class: "meta" }, make("span", {}, `Started by ${thread.startedBy.name}`), waitsFor(thread, true)),
+    make("div", { class: "meta" }, make("span", {}, `Started by ${loginOf(thread.startedBy.name)}`), waitsFor(thread, true)),
     missing > 0 && make("a", { class: "archive", href: `/${view.repository}/messages?thread=${thread.id}`, "data-key": `earlier-${thread.id}` }, `See ${missing} earlier ${missing === 1 ? "message" : "messages"}`),
     make("ol", { class: "posts" }, thread.messages.map(post)),
   );
@@ -242,11 +245,12 @@ function render() {
   const key = document.activeElement?.dataset.key;
   const opened = view.threads.find(({ id }) => id === open);
   board.replaceChildren(opened ? conversation(opened) : topics(), make("aside", {}, workingNow(), landed()));
+  document.querySelector("#you").replaceChildren(avatar(view.you.id, 24), view.you.login);
   if (key) board.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 }
 
 function close() {
-  if (returnTo) history.back();
+  if (fromBoard) history.back();
   else location.hash = "board";
 }
 
@@ -268,11 +272,11 @@ addEventListener("hashchange", () => {
   open = id;
   render();
   if (open) {
-    returnTo = previous === undefined;
+    fromBoard = previous === undefined;
     board.querySelector("h1").focus({ preventScroll: true });
     window.scrollTo(0, 0);
   } else {
-    returnTo = false;
+    fromBoard = false;
     const topic = board.querySelector(`[data-key="thread-${previous}"]`);
     (topic || board.querySelector(".filters button")).focus();
   }
@@ -326,6 +330,5 @@ setInterval(() => {
   for (const mark of board.querySelectorAll("[data-clock]")) mark.textContent = clock(Number(mark.dataset.clock));
 }, AGES_MS);
 
-document.querySelector("#you").replaceChildren(avatar(view.you.id, 24), view.you.login);
 render();
 waiting = setTimeout(refresh, REFRESH_MS);
