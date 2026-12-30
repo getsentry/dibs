@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
-import { createHmac } from "node:crypto";
-import { App, Browser, signedIn, startBoard, type Account, type TestBoard, WEBHOOK_SECRET } from "./harness.ts";
+import { App, Browser, sendRevoked, signedIn, startBoard, type Account, type TestBoard } from "./harness.ts";
 
 let board: TestBoard;
 let ada: Account;
@@ -34,11 +33,6 @@ it("signs in someone who can push, and posts under their GitHub name", async () 
   expect((await call("check_in", { branch: "main" })).text).toContain(`You are ${ada.login}:main on acme/rocket`);
 });
 
-const webhook = (body: object, secret = WEBHOOK_SECRET) => {
-  const text = JSON.stringify(body);
-  const signature = `sha256=${createHmac("sha256", secret).update(text).digest("hex")}`;
-  return fetch(`${board.url}/webhook`, { method: "POST", body: text, headers: { "X-GitHub-Event": "github_app_authorization", "X-Hub-Signature-256": signature } });
-};
 const tokensOf = (account: Account) => [...board.github.tokens.values()].filter((owner) => owner === account).length;
 
 it("asks GitHub for no permissions, with PKCE and a state", async () => {
@@ -89,7 +83,7 @@ it("shuts out someone at the next check once they can't push anymore", async () 
 it("ends every app's sign-in when the person revokes the board at GitHub", async () => {
   const { app } = await signedIn(board, ada);
   const other = await signedIn(board, stranger = board.github.account(++next, `eve-${next}`, true));
-  expect((await webhook({ action: "revoked", sender: { id: ada.id } })).status).toBe(204);
+  expect((await sendRevoked(board.url, ada)).status).toBe(204);
   const { access_token, refresh_token } = app.saved;
   expect((await mcp(access_token)).status).toBe(401);
   const refreshed = await fetch(`${board.url}/token`, {
@@ -101,9 +95,29 @@ it("ends every app's sign-in when the person revokes the board at GitHub", async
   expect((await (await signedIn(board, ada)).call("look")).isError).toBe(false);
 });
 
+it("stays signed in when GitHub reports the token that dibs itself gave up", async () => {
+  const report = board.github.onRevoked!;
+  const reports: Account[] = [];
+  board.github.onRevoked = async (account) => reports.push(account);
+  try {
+    const browser = new Browser(board, ada);
+    await browser.request(browser.approveAtGitHub(await browser.request(`${board.url}/sign-in`)));
+    const { call } = await signedIn(board, ada);
+    expect(reports).toEqual([ada, ada]);
+    for (const account of reports) await report(account);
+    expect(await (await browser.request(board.url)).text()).toContain(ada.login);
+    expect((await call("look")).isError).toBe(false);
+    await report(ada);
+    expect(await (await browser.request(board.url)).text()).not.toContain(ada.login);
+    expect((await call("look").catch(() => ({ isError: true }))).isError).toBe(true);
+  } finally {
+    board.github.onRevoked = report;
+  }
+});
+
 it("believes only GitHub's own word that someone revoked it", async () => {
   const { call } = await signedIn(board, ada);
-  expect((await webhook({ action: "revoked", sender: { id: ada.id } }, "guessed")).status).toBe(401);
+  expect((await sendRevoked(board.url, ada, "guessed")).status).toBe(401);
   expect((await fetch(`${board.url}/webhook`, { method: "POST", body: "{}" })).status).toBe(401);
   expect((await call("look")).isError).toBe(false);
 });
@@ -118,7 +132,7 @@ it("lets nobody in where its app isn't installed, and says where to add it", asy
 
 it("counts only write and admin as being able to push", async () => {
   for (const [permission, isRefused] of [["admin", false], ["write", false], ["read", true], ["none", true], ["owner", true]] as const) {
-    const person = board.github.account(++next, `eve-${next}`, false);
+    const person = board.github.account(++next, `eve-${next}`, true);
     person.permission = permission;
     expect((await (await signedIn(board, person)).call("look")).isError).toBe(isRefused);
   }
@@ -388,7 +402,7 @@ it("lets no sign-in that began before a sign-out finish after it", async () => {
   const back = browser.approveAtGitHub(await browser.request(`${board.url}/sign-in`));
   const answer = board.github.answer.bind(board.github);
   board.github.answer = async (request: any) => {
-    if (request.url.endsWith("/token") && request.method === "DELETE") await webhook({ action: "revoked", sender: { id: ada.id } });
+    if (request.url.endsWith("/token") && request.method === "DELETE") await sendRevoked(board.url, ada);
     return answer(request);
   };
   try {

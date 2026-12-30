@@ -70,7 +70,13 @@ export function authorizeUrl(clientId: string, callback: string, state: string, 
   return url.toString();
 }
 
-export async function identify(credentials: Credentials, callback: string, code: string, verifier: string): Promise<{ user: User; listing: Listing }> {
+export async function identify(
+  credentials: Credentials,
+  callback: string,
+  code: string,
+  verifier: string,
+  beforeRevoking: (person: number) => Promise<void>,
+): Promise<{ user: User; listing: Listing }> {
   const response = await send(`${SITE}/login/oauth/access_token`, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -89,6 +95,7 @@ export async function identify(credentials: Credentials, callback: string, code:
   try {
     const token = `Bearer ${answer.access_token}`;
     const [user, listing] = await Promise.all([call("/user", token).then(read).then(asUser), listPushable(token)]);
+    await beforeRevoking(user.id);
     return { user, listing };
   } finally {
     await deleteUserToken(credentials, answer.access_token);

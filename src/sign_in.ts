@@ -321,7 +321,7 @@ async function finishSignOut(request: Request, env: Env, answer: URLSearchParams
   const code = answer.get("code");
   if (!started || !code) return message("You're still signed in", "GitHub didn't confirm who you are. Open the page again.", 400, headers);
   try {
-    const { user } = await identify(credentials(env), callback(env), code, started.verifier);
+    const { user } = await identifyPerson(env, code, started.verifier);
     await env.accountOf(user.id).signOut();
     return message("You're signed out", `Every app and browser that used dibs as ${user.login} has to sign in again.`, 200, headers);
   } catch (error) {
@@ -334,9 +334,12 @@ function startedBy(request: Request, answer: URLSearchParams): { verifier: strin
   return state && verifier && state === answer.get("state") ? { verifier, to } : undefined;
 }
 
+const identifyPerson = (env: Env, code: string, verifier: string) =>
+  identify(credentials(env), callback(env), code, verifier, (person) => env.accountOf(person).expectOwnRevocation());
+
 async function signIn(env: Env, code: string, verifier: string): Promise<Person | undefined> {
   const startedAt = Date.now();
-  const { user, listing } = await identify(credentials(env), callback(env), code, verifier);
+  const { user, listing } = await identifyPerson(env, code, verifier);
   if (isBlockedAccount(env, user.id)) throw new Blocked();
   return env.accountOf(user.id).signIn(user, listing, startedAt);
 }

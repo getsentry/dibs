@@ -10,7 +10,7 @@ export async function receiveWebhook(request: Request, env: Env): Promise<Respon
     return new Response(null, { status: 401 });
   if (request.headers.get("X-GitHub-Event") === "github_app_authorization") {
     const { action, sender } = JSON.parse(new TextDecoder().decode(body)) as { action?: string; sender?: { id?: unknown } };
-    if (action === "revoked" && typeof sender?.id === "number") await env.accountOf(sender.id).signOut();
+    if (action === "revoked" && typeof sender?.id === "number") await env.accountOf(sender.id).revoked();
   }
   return new Response(null, { status: 204 });
 }
