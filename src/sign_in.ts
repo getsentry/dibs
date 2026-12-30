@@ -216,9 +216,9 @@ export async function guests(request: Request, env: Env, name: string): Promise<
         if (outcome === "too_many") notice = "There are too many guests already. Remove one first.";
         if (outcome === "is_blocked") notice = `${adding} is blocked here. Someone who administers the repository can change that.`;
         if (outcome === "is_admin") notice = `${adding || "This person"} administers the repository, so they can't be blocked.`;
-        if (outcome === "unavailable") notice = "GitHub isn't answering. Try again in a minute.";
+        if (outcome === "unavailable") notice = "Couldn’t check this account with GitHub. Try again in a minute.";
       } catch {
-        notice = "GitHub isn't answering. Try again in a minute.";
+        notice = "Couldn’t check this account with GitHub. Try again in a minute.";
       }
     }
     if (isDone) return redirect(new Headers(), here, 303);
@@ -277,7 +277,7 @@ async function visitOf(request: Request, env: Env, name: string) {
 function refuse(env: Env, login: string, name: string, reason: Refusal | "too_often"): Response {
   if (reason === "too_often") return message("That was a bit fast", "Try again in a minute.", 429);
   if (reason === "github_unavailable")
-    return message("The board can't open right now", "GitHub isn't answering, so the board can't check who you are. Try again in a minute.", 503);
+    return message("The board can't open right now", "dibs couldn’t check your access with GitHub. Try again in a minute.", 503);
   return missingPage(login, name, installUrl(env));
 }
 
@@ -374,7 +374,7 @@ function explain(error: unknown): Response {
   if (error instanceof SignInExpired) return message("Start again", "GitHub's answer expired. Start again from your app.", 400);
   if (error instanceof GitHubUnavailable) {
     console.error("github_unavailable", error.message);
-    return message("GitHub isn't answering", "Try again in a minute.", 503);
+    return message("Couldn’t reach GitHub", "Try again in a minute.", 503);
   }
   throw error;
 }

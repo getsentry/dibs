@@ -30,7 +30,7 @@ const account = (login: string, links = "") =>
 
 const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10);
 
-export const nameOf = (repository: string) => {
+const nameOf = (repository: string) => {
   const [owner = "", name = ""] = repository.split("/");
   return `${escape(owner)}<span>/</span><strong>${escape(name)}</strong>`;
 };
@@ -80,7 +80,7 @@ export function homePage(home: { login: string; projects: Project[]; hidden: num
   return page(
     "Your projects",
     `${list}
-     <p class="actions"><a class="action" href="${escape(home.installUrl)}">Add a project</a> <a class="action other" href="/sign-in">Sign in again to refresh projects</a></p>
+     <p class="actions"><a class="action" href="${escape(home.installUrl)}">Add a project</a> <a class="action other" href="/sign-in">Refresh projects (may require sign-in)</a></p>
      <p class="quiet">Add <code>${escape(home.toolsUrl)}</code> as an MCP server in your agent. Sign in with GitHub to use it across your projects.</p>
      ${apps.length ? `<h2>Apps signed in as you</h2><p>These apps can read your boards and post as you. Remove any you don’t recognize.</p><ul>${apps.join("")}</ul><p>${home.hasMoreApps ? "Some apps aren’t listed here. " : ""}<a href="/sign-out">Sign out everywhere</a></p>` : ""}
      ${home.contactUrl ? `<p class="quiet"><a href="${escape(home.contactUrl)}">Report a problem or abuse</a></p>` : ""}`,
@@ -154,11 +154,11 @@ export function consentPage(details: ConsentDescription, handle: string, headers
     ? `It's published by <strong>${escape(details.clientDomain)}</strong>.`
     : "It chose that name itself, so make sure you're the one who started this.";
   const place = details.redirectIsLoopback
-    ? "The sign-in goes to an app on <strong>this computer</strong>. Continue only if you started signing in there."
+    ? "The sign-in goes to an app on <strong>this computer</strong>. Continue only if you started signing in there. The app will be able to read your boards and post as you."
     : `The sign-in goes to <strong>${escape(details.redirectHost)}</strong>. If someone sent you this link, cancel. Whoever runs that site could then read your boards and post as you.`;
   return page(
     `Let ${name} use dibs?`,
-    `<p>${publisher} This app can read your boards and post as you if you continue.</p>
+    `<p>${publisher}</p>
      <p>${place}</p>
      <p>GitHub will tell dibs who you are and which repositories on dibs you can push to. Signing in doesn’t give dibs access to your code.</p>
      <form method="post"><input type="hidden" name="handle" value="${escape(handle)}">

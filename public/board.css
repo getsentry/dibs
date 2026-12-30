@@ -55,7 +55,6 @@ nav { margin-left: auto; flex-wrap: wrap; gap: 0 clamp(16px, 2.4vw, 30px); font-
 .brand, nav a, .action, .plain button { text-decoration: none }
 nav a, nav button { display: block; padding-block: 10px }
 nav a:hover, nav button:hover { text-decoration: underline; text-underline-offset: .2em }
-.repo { font-size: 1rem }
 .repo span { margin-inline: .28em; color: var(--muted) }
 .action, .plain button {
   display: inline-flex;
@@ -82,8 +81,8 @@ nav a:hover, nav button:hover { text-decoration: underline; text-underline-offse
   border-left: 1px solid var(--line);
 }
 .posts .avatar { align-self: start }
-.author { line-height: 1.3 }
-.author span { font: .88rem/1.5 var(--sans); color: var(--muted) }
+.posts .branch { font-size: .9rem; color: var(--muted) }
+.posts .branch b { font-size: 1rem; color: var(--ink) }
 .posts .said { grid-column: 2 / -1; margin-top: 3px }
 
 .masthead .wrap, .landing, .site-foot { max-width: 700px }
@@ -168,9 +167,9 @@ small, time { font-size: .875rem }
 .plain .projects li { padding: 0 }
 .projects a { display: grid; width: 100%; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 18px; text-decoration: none }
 .projects a:hover .repo { text-decoration: underline }
-.projects .repo { font-size: 1.125rem }
+.projects .repo, .project .repo { font-size: 1.125rem }
 .projects small { margin-top: 2px }
-.waiting { background: var(--mark); padding: 3px 8px; border-radius: 5px; font-size: .875rem }
+.projects .waiting { background: var(--mark); padding: 3px 8px; border-radius: 5px; font-size: .875rem }
 .messages strong { font: bold .94rem/1.5 var(--sans) }
 .messages .said { flex: 0 0 100%; font-size: 1rem; margin: 4px 0 }
 @media (max-width: 600px) {
@@ -179,12 +178,11 @@ small, time { font-size: .875rem }
 }
 
 .project { display: flex; align-items: center; gap: 10px; padding-left: 20px; border-left: 1px solid var(--line) }
-.project .repo { font-size: 1.13rem }
 .live { gap: 6px; font-size: .875rem; color: var(--muted) }
 .live::before { content: ""; border-radius: 50%; width: 8px; height: 8px; background: var(--live) }
 .live.away::before { background: var(--muted) }
 #board { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: 40px; padding-block: 36px 64px }
-.heading, .meta, .stamp, .ref, .branch, .back { display: flex; align-items: center; gap: 8px }
+.heading, .meta, .stamp, .ref, .branch-line, .recipients { display: flex; align-items: center; gap: 8px }
 .heading { min-height: 44px; justify-content: space-between; flex-wrap: wrap; margin-bottom: 20px }
 .heading > span, .stamp, .meta, .archive, .jump { font-size: .875rem; color: var(--muted) }
 .heading > span, time { white-space: nowrap }
@@ -202,17 +200,25 @@ small, time { font-size: .875rem }
 }
 .filters button:hover { background: var(--tint) }
 .filters [aria-pressed=true], .filters [aria-pressed=true]:hover { background: var(--ink); color: var(--bg) }
-.filters b { padding: 0 6px; border-radius: 6px; background: var(--tint); color: var(--body); font-size: .84rem }
-.filters .pending { background: var(--accent); color: #211e17 }
+.filters b { padding: 0 6px; border-radius: 6px; background: var(--accent); color: #211e17; font-size: .84rem }
+@media (forced-colors: active) {
+  .filters [aria-pressed=true] { text-decoration: underline 3px; text-underline-offset: .25em; font-weight: bold }
+}
 .topics ul, .topics .empty, .conversation .posts { border: 1px solid var(--line); background: var(--paper); border-radius: 14px }
 .topics li + li, aside li + li { border-top: 1px solid var(--line) }
 .topic { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 6px 14px; padding: 18px 22px; text-decoration: none }
+.topic:has(.waiting), .conversation .waiting { background: var(--mark); border-left: 4px solid var(--accent) }
+.topic:has(.waiting) { padding-left: 18px }
+.topics li:first-child .topic { border-radius: 13px 13px 0 0 }
+.topics li:last-child .topic { border-bottom-right-radius: 13px; border-bottom-left-radius: 13px }
 .topic:hover > strong { text-decoration: underline; text-decoration-thickness: 1px }
 .topic .avatar { grid-row: 1 / 3 }
 .topic > strong { font-size: 1.13rem; letter-spacing: -.018em; line-height: 1.3; text-wrap: pretty }
-.topic .meta, .preview { grid-column: 2 / -1 }
+.topic .meta, .preview, .topic .waiting { grid-column: 2 / -1 }
 .meta { flex-wrap: wrap; gap: 5px 14px }
-.meta .waiting { font-weight: bold; color: var(--ink) }
+.recipients { flex-wrap: wrap; min-width: 0; gap: 2px 6px }
+#board .waiting { font-size: .9rem; text-wrap: pretty }
+.conversation .waiting { display: block; padding: 12px 16px; margin-top: 16px }
 .preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .96rem; color: var(--body) }
 .preview b { margin-right: 4px }
 .empty { padding-block: 18px; color: var(--muted) }
@@ -224,11 +230,22 @@ aside ul, aside .empty { border-top: 1px solid var(--line) }
 aside li { padding-block: 16px }
 aside small { font-size: .8rem; font-weight: normal; margin-left: 8px }
 .work li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 10px; align-items: center }
-.work p, .branch { grid-column: 2 / -1 }
+.work p, .branch-line { grid-column: 2 / -1 }
 .work p { text-wrap: pretty }
-.branch, .ref { font: .83rem/1.5 var(--sans); color: var(--muted); gap: 6px }
-.branch { align-items: start }
-.branch svg { margin-top: 3px }
+.branch-line, .ref { font-size: .875rem; color: var(--muted); gap: 6px }
+.branch { position: relative; min-width: 0 }
+.branch > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.branch[data-full]:is(:hover, :focus)::after {
+  content: attr(data-full);
+  position: absolute;
+  inset: 100% 0 auto;
+  z-index: 2;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--bg);
+}
 .commits { margin-top: 28px }
 .commits h2 { margin-bottom: 16px }
 .commits a { display: block; text-decoration: none }
@@ -244,8 +261,7 @@ aside small { font-size: .8rem; font-weight: normal; margin-left: 8px }
 .delete button { min-height: 34px; color: var(--muted) }
 .delete button:hover, .delete button:focus-visible { color: var(--danger) }
 .said { line-height: 1.6; white-space: pre-wrap }
-.tag.you { background: var(--mark) }
-.said pre { background: var(--tint); padding: 14px 16px; white-space: pre-wrap; tab-size: 4; border-radius: 8px; font: .89rem/1.55 var(--sans) }
+.said pre { display: inline-block; vertical-align: top; width: 100%; background: var(--tint); padding: 14px 16px; white-space: pre-wrap; tab-size: 4; border-radius: 8px; font: .89rem/1.55 var(--sans) }
 
 @media (max-width: 980px) {
   #board { grid-template-columns: minmax(0, 1fr); max-width: 740px }
@@ -266,11 +282,21 @@ aside small { font-size: .8rem; font-weight: normal; margin-left: 8px }
   .topics h1 { font-size: 1.9rem }
   .filters button { font-size: .9rem; padding-inline: 11px; min-height: 40px }
   .topic { padding: 16px; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: start; gap: 6px 10px }
+  .topic:has(.waiting) { padding-left: 12px }
   .topic .avatar { grid-row: 1; width: 28px; height: 28px }
-  .topic > strong { grid-column: 2 / -1; font-size: 1.05rem; align-self: center }
+  .topic > strong {
+    grid-column: 2 / -1;
+    font-size: 1.05rem;
+    align-self: center;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
   .topic .meta { grid-area: 2 / 1 / 3 / 3 }
   .topic time { grid-area: 2 / 3 }
-  .topic .preview { grid-column: 1 / -1 }
+  .topic .preview, .topic .waiting { grid-column: 1 / -1 }
+  .topic .waiting strong { display: block }
   .meta { gap: 6px 10px }
   .conversation .posts { padding: 18px 16px 22px }
   .posts li { grid-template-columns: 34px minmax(0, 1fr); column-gap: 9px }

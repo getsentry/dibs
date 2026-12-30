@@ -18,7 +18,6 @@ let only = "all";
 
 const PATHS = {
   commit: "M1 12h6m10 0h6m-6 0a5 5 0 1 1-10 0 5 5 0 0 1 10 0",
-  back: "M20 12H4m7-7-7 7 7 7",
   branch: "M6 3v12M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm0 0a9 9 0 0 0 9-9m3-3a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
 };
 const TAG = /(?<![\w./@+-])@[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(?::[A-Za-z0-9](?:[A-Za-z0-9._/+~-]*[A-Za-z0-9])?)?(?![\w/@-])/g;
@@ -81,7 +80,7 @@ function withTags(text) {
   const parts = [];
   let from = 0;
   for (const { 0: name, index } of text.matchAll(TAG)) {
-    parts.push(text.slice(from, index), make("span", { class: `tag${loginOf(name.slice(1)).toLowerCase() === view.you.login.toLowerCase() ? " you" : ""}` }, name));
+    parts.push(text.slice(from, index), make("span", { class: "tag" }, name));
     from = index + name.length;
   }
   return [...parts, text.slice(from)].filter((part) => part !== "");
@@ -111,14 +110,31 @@ function said(text) {
   return inCode ? [...parts, make("pre", {}, rest)] : [...parts, ...inline(rest)];
 }
 
+const branch = (key, ...name) => make("span", { class: "branch", "data-key": key }, make("span", {}, ...name));
+
+function fitBranches() {
+  for (const label of board.querySelectorAll(".branch")) {
+    const name = label.firstElementChild;
+    if (name.scrollWidth > name.clientWidth) {
+      label.tabIndex = 0;
+      label.dataset.full = name.textContent;
+    } else {
+      label.removeAttribute("tabindex");
+      delete label.dataset.full;
+    }
+  }
+}
+
 function waitsFor(thread, detailed = false) {
-  if (!thread.waitsFor.length) return;
-  if (!detailed && thread.awaitsYou) return make("strong", { class: "waiting" }, "Waiting for you");
-  const names = thread.waitsFor.map(({ name, person }) => {
-    if (!detailed) return `@${loginOf(name)}`;
-    return person === view.you.id && !name.includes(":") ? "you" : `@${name}`;
-  });
-  return make("span", { class: thread.awaitsYou ? "waiting" : undefined }, "Waiting for ", [...new Set(names)].join(", "));
+  if (!thread.waitsFor.length || (!detailed && thread.awaitsYou)) return;
+  const names = thread.waitsFor.map(({ name }) => `@${detailed ? name : loginOf(name)}`);
+  if (!detailed) return make("span", {}, "Waiting for ", [...new Set(names)].join(", "));
+  return make("span", { class: "recipients" }, "Waiting for", names.map((name, i) => branch(`recipient-${i}`, name)));
+}
+
+function answer(thread, detailed = false) {
+  if (!thread.awaitsYou) return;
+  return make("span", { class: "waiting" }, !detailed && make("strong", {}, "Waiting for you. "), `Ask your agent to answer t${thread.id}.`);
 }
 
 const FILTERS = { all: "All", you: "Waiting for you", yours: "Yours" };
@@ -134,15 +150,25 @@ function filters() {
         "button",
         { type: "button", "data-only": key, "data-key": `only-${key}`, "aria-pressed": String(only === key) },
         name,
-        key === "you" && make("b", { class: count ? "pending" : undefined }, count),
+        key === "you" && count > 0 && make("b", {}, count),
       ),
     ),
   );
 }
 
+function previewOf(text) {
+  let start = 0;
+  for (const { 0: name, index } of text.matchAll(TAG)) {
+    if (/[^\s,:]/.test(text.slice(start, index))) break;
+    start = index + name.length;
+  }
+  const rest = text.slice(start);
+  return (start ? rest.replace(/^[\s,:]+/, "") : rest).slice(0, 160).split("\n", 1)[0];
+}
+
 function topic(thread) {
   const latest = thread.messages.at(-1);
-  const preview = latest.text.slice(0, 160).split("\n", 1)[0];
+  const preview = previewOf(latest.text);
   return make(
     "li",
     {},
@@ -153,7 +179,8 @@ function topic(thread) {
       make("strong", {}, thread.title),
       ageMark(thread.at),
       make("span", { class: "meta" }, make("span", {}, `${loginOf(thread.startedBy.name)} · ${replies(thread)}`), waitsFor(thread)),
-      preview !== thread.title && make("span", { class: "preview" }, thread.total > 1 && make("b", {}, loginOf(latest.name), " "), preview),
+      preview && preview !== thread.title && make("span", { class: "preview" }, thread.total > 1 && make("b", {}, loginOf(latest.name), " "), preview),
+      answer(thread),
     ),
   );
 }
@@ -161,7 +188,7 @@ function topic(thread) {
 function topics() {
   const shown = view.threads.filter(isShown[only]).sort((a, b) => Number(b.awaitsYou) - Number(a.awaitsYou));
   const empty = !view.threads.length
-    ? ["No topics yet. Ask your agent to post a plan with ", make("code", {}, "say"), "."]
+    ? "No topics yet. Ask your agent to post its plan on dibs."
     : only === "you" ? "No topics here need a reply from you." : "No recent posts from your agents.";
   return make(
     "section",
@@ -170,7 +197,7 @@ function topics() {
       "div",
       { class: "heading" },
       make("h1", {}, "Topics"),
-      make("a", { class: "jump", href: "#work", "data-key": "work" }, `${view.agents.length} active ${view.agents.length === 1 ? "agent" : "agents"} ↓`),
+      make("a", { class: "jump", href: "#work", "data-key": "work" }, `${view.agents.length} active ${view.agents.length === 1 ? "agent" : "agents"}`),
       filters(),
     ),
     shown.length ? make("ul", {}, shown.map(topic)) : make("p", { class: "empty" }, empty),
@@ -183,7 +210,7 @@ function post(message) {
     "li",
     { "data-message": message.id },
     avatar(message.person, 34),
-    make("div", { class: "author" }, make("b", {}, loginOf(message.name)), make("span", {}, ":", labelOf(message.name))),
+    branch(`author-${message.id}`, make("b", {}, loginOf(message.name)), ":", labelOf(message.name)),
     make("div", { class: "stamp" }, clockMark(message.at), message.canDelete && deleteForm(message)),
     make("div", { class: "said" }, said(message.text)),
   );
@@ -197,11 +224,12 @@ function conversation(thread) {
     make(
       "div",
       { class: "heading" },
-      make("button", { type: "button", class: "back", "data-back": "", "data-key": "back" }, icon("back"), "Back to topics"),
+      make("button", { type: "button", class: "back", "data-back": "", "data-key": "back" }, "Back to topics"),
       make("span", {}, `t${thread.id} · ${thread.total} ${thread.total === 1 ? "message" : "messages"}`),
     ),
     make("h1", { tabindex: "-1", "data-key": `messages-${thread.id}` }, thread.title),
     make("div", { class: "meta" }, make("span", {}, `Started by ${loginOf(thread.startedBy.name)}`), waitsFor(thread, true)),
+    answer(thread, true),
     missing > 0 && make("a", { class: "archive", href: `/${view.repository}/messages?thread=${thread.id}`, "data-key": `earlier-${thread.id}` }, `See ${missing} earlier ${missing === 1 ? "message" : "messages"}`),
     make("ol", { class: "posts" }, thread.messages.map(post)),
   );
@@ -215,7 +243,7 @@ const worker = (agent) =>
     make("b", {}, agent.login, agent.person === view.you.id ? make("small", {}, "You") : agent.isGuest && make("small", {}, "Guest")),
     ageMark(agent.at),
     make("p", agent.doing ? {} : { class: "quiet" }, agent.doing || "No task shared"),
-    make("span", { class: "branch" }, icon("branch", 14), labelOf(agent.name)),
+    make("div", { class: "branch-line" }, icon("branch", 14), branch(`agent-${agent.id}`, labelOf(agent.name))),
   );
 
 const workingNow = () =>
@@ -252,11 +280,11 @@ const landed = () =>
           link(`https://github.com/${view.repository}/commit/${commit.sha}`, commit.subject),
           make("div", { class: "meta" },
             make("span", { class: "ref" }, icon("commit"), commit.sha.slice(0, 7)),
-            make("span", {}, commit.by, !commit.hasAccount && make("small", { title: "This name isn’t linked to a GitHub account" }, "Unlinked")),
+            make("span", {}, commit.by, !commit.hasAccount && make("small", {}, "No matching GitHub account")),
             ageMark(commit.at)),
         ),
       ),
-    ) : make("p", { class: "empty" }, view.isPrivate ? "dibs can’t read commits in private repositories." : view.isComplete ? "No commits yet." : "GitHub isn’t answering."),
+    ) : make("p", { class: "empty" }, view.isPrivate ? "dibs can’t read commits in private repositories." : view.isComplete ? "No commits yet." : "Couldn’t load commits from GitHub."),
   );
 
 function render() {
@@ -264,6 +292,7 @@ function render() {
   const opened = view.threads.find(({ id }) => id === open);
   board.replaceChildren(opened ? conversation(opened) : topics(), make("aside", {}, workingNow(), landed()));
   document.querySelector("#you").replaceChildren(avatar(view.you.id, 24), view.you.login);
+  fitBranches();
   if (key) board.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -350,6 +379,7 @@ async function refresh() {
   waiting = setTimeout(refresh, next);
 }
 
+addEventListener("resize", fitBranches);
 document.addEventListener("visibilitychange", refresh);
 setInterval(() => {
   for (const mark of board.querySelectorAll("[data-at]")) mark.textContent = age(Number(mark.dataset.at));
