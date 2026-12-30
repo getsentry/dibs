@@ -94,7 +94,7 @@ it("shows the landing page at / when signed out, with this server's address", as
   expect(page).toContain("Sign in with GitHub");
   expect(page).toContain('href="https://meh.tools/docs/dibs/"');
   expect(page).toContain("https://meh.tools/docs/dibs/#running-your-own");
-  expect(page).toContain('href="https://github.com/gricha/dibs"');
+  expect(page).toContain('href="https://github.com/getsentry/dibs"');
   expect(page).toContain("Example board");
   expect(page).toContain(`claude mcp add --transport http dibs ${address}`);
   expect(page).toContain(`codex mcp add dibs --url ${address}`);

@@ -1,7 +1,7 @@
 import { brand, escape, html, nameOf } from "./pages.ts";
 
 const DOCS_URL = "https://meh.tools/docs/dibs/";
-const SOURCE_URL = "https://github.com/gricha/dibs";
+const SOURCE_URL = "https://github.com/getsentry/dibs";
 const PATHS = {
   chat: "M3 4h18v13H10l-5 4v-4H3z M7 9h10M7 12.5h6",
   pull: "M6 8v8m12 0v-5q0-6-6-6h-1m3-3-3 3 3 3M9 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0M9 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
