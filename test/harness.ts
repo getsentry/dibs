@@ -1,7 +1,6 @@
 import { Client, StreamableHTTPClientTransport, UnauthorizedError } from "@modelcontextprotocol/client";
 import { convertV4MiniflareOptions, Log, LogLevel, Miniflare, Response as WorkerResponse } from "miniflare";
 import { spawn } from "node:child_process";
-import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import { expect, onTestFinished } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -33,12 +32,6 @@ interface Running {
   stop(): Promise<void>;
 }
 
-export function sendRevoked(url: string, account: Account, secret = WEBHOOK_SECRET): Promise<Response> {
-  const body = JSON.stringify({ action: "revoked", sender: { id: account.id } });
-  const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
-  return fetch(`${url}/webhook`, { method: "POST", body, headers: { "X-GitHub-Event": "github_app_authorization", "X-Hub-Signature-256": signature } });
-}
-
 export async function startBoard(strangersLimit = MANY, more: Record<string, string> = {}) {
   const github = new FakeGitHub();
   const port = await freePort();
@@ -46,7 +39,6 @@ export async function startBoard(strangersLimit = MANY, more: Record<string, str
   const settings = { PUBLIC_URL: url, GITHUB_CLIENT_ID: CLIENT_ID, GITHUB_CLIENT_SECRET: CLIENT_SECRET, GITHUB_PRIVATE_KEY: PRIVATE_KEY, GITHUB_APP_SLUG: "dibs-test", GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET, ...more };
   const limits = { strangers: strangersLimit, viewers: 600, callers: MANY, registrations: MANY, networks: MANY };
   const running = await STARTS[HOST](github, port, settings, limits);
-  github.onRevoked = (account) => sendRevoked(url, account);
   const sqlOf = async (kind: "Board" | "Account", id: number, query: string, ...values: unknown[]) => (await running.storageOf(kind, id))(query, ...values);
   return {
     url,

@@ -269,6 +269,7 @@ it("keeps open pages from using up the limit of sign-ins", async () => {
 it("replaces the session of an earlier sign-in", async () => {
   const { browser } = await opened(ada);
   const first = browser.cookies.get("__Host-dibs")!;
+  browser.cookies.delete("__Host-dibs-github");
   await browser.request(browser.approveAtGitHub(await get(browser, "/sign-in")));
   expect((await get(browser, `${BOARD}/board.json`)).status).toBe(200);
   browser.cookies.set("__Host-dibs", first);

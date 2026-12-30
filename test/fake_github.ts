@@ -23,7 +23,6 @@ export class FakeGitHub {
   omitPermissions = false;
   appTokens = new Set<string>();
   requests: string[] = [];
-  onRevoked: ((account: Account) => Promise<unknown>) | undefined;
   holdNextPermission: Promise<void> | undefined;
   authorizations: URL[] = [];
   commits: unknown[] = [];
@@ -77,17 +76,7 @@ export class FakeGitHub {
     if (!request.headers.get("User-Agent")) return json({ message: "no user agent" }, 403);
     if (url.host === "github.com" && url.pathname === "/login/oauth/access_token") return this.exchange(JSON.parse(await request.text()));
     if (url.host !== "api.github.com") return json({ message: "unexpected" }, 500);
-    const [kind, credential = ""] = (request.headers.get("Authorization") ?? "").split(" ");
-    if (kind === "Basic") {
-      if (Buffer.from(credential, "base64").toString() !== `${CLIENT_ID}:${CLIENT_SECRET}`) return json({}, 401);
-      if (request.method !== "DELETE" || url.pathname !== `/applications/${CLIENT_ID}/token`) return json({}, 404);
-      const { access_token } = JSON.parse(await request.text());
-      const owner = this.tokens.get(access_token);
-      if (!owner) return json({}, 422);
-      this.tokens.delete(access_token);
-      await this.onRevoked?.(owner);
-      return { body: null, status: 204 };
-    }
+    const [, credential = ""] = (request.headers.get("Authorization") ?? "").split(" ");
     const [, byName, numbered, rest = ""] = /^\/(?:repos\/([^/]+\/[^/]+)|repositories\/(\d+))(\/.*)?$/.exec(url.pathname) ?? [];
     const repository = this.repositories.find((found) => (byName ? found.name.toLowerCase() === byName.toLowerCase() : found.id === Number(numbered)));
     if (rest === "/installation" || url.pathname.startsWith("/app/")) {

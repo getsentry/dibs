@@ -53,15 +53,43 @@ it("shows each person their own projects", async () => {
   expect(theirs).not.toContain("rocket");
 });
 
-it("lists a project added later after another sign-in, and opens it before that", async () => {
+it("lists a project added later once it's opened", async () => {
   const { browser, read } = await opened(ada);
   board.github.add(++next, "acme/moon");
   ada.pushesOnlyTo!.push("acme/moon");
   expect(await read("/")).not.toContain("moon");
   expect(await read("/acme/moon")).toContain('"repository":"acme/moon"');
   expect(await read("/")).toContain("moon");
-  await browser.request(browser.approveAtGitHub(await browser.request(`${board.url}/sign-in`)));
-  expect(await read("/")).toContain("moon");
+});
+
+it("refreshes the list without going back to GitHub, while GitHub's token lasts", async () => {
+  const mars = board.github.add(++next, `acme/mars-${next}`).name;
+  const sun = board.github.add(++next, `acme/sun-${next}`).name;
+  ada.pushesOnlyTo = [mars];
+  const { browser, read } = await opened(ada);
+  const refresh = (cookies = browser.cookies) => {
+    const other = new Browser(board, ada);
+    other.cookies = new Map(cookies);
+    return other.request(`${board.url}/sign-in?to=/${mars}`);
+  };
+  const isAtGitHub = async (response: Promise<Response>) => (await response).headers.get("Location")!.startsWith("https://github.com/login/oauth/authorize");
+  ada.pushesOnlyTo.push(sun);
+  expect(await read("/")).not.toContain(sun);
+  expect((await refresh()).headers.get("Location")).toBe(`/${mars}`);
+  expect(await read("/")).toContain(sun);
+
+  const again = await opened(ada);
+  const token = browser.cookies.get("__Host-dibs-github")!;
+  expect(token).not.toMatch(/gh[a-z]_/);
+  expect(await isAtGitHub(refresh(new Map([...again.browser.cookies, ["__Host-dibs-github", token]])))).toBe(true);
+  expect(await isAtGitHub(refresh(new Map([["__Host-dibs-github", token]])))).toBe(true);
+  expect(await isAtGitHub(refresh(new Map([...browser.cookies, ["__Host-dibs-github", "nonsense"]])))).toBe(true);
+  expect(await isAtGitHub(refresh())).toBe(false);
+  board.github.tokens.clear();
+  expect(await isAtGitHub(refresh())).toBe(true);
+  expect(await read("/")).toContain(ada.login);
+  await browser.post("/leave", {});
+  expect([...browser.cookies.keys()].filter((name) => name.startsWith("__Host-dibs"))).toEqual([]);
 });
 
 it("drops a project from the list once the person can't push to it", async () => {
@@ -159,7 +187,7 @@ it("keeps the list when GitHub refuses or half answers", async () => {
   try {
     for (const id of [42, 43]) await board.sqlOf("Board", id, "UPDATE people SET checked_at = 0");
     expect(await read("/")).toContain("comet");
-    await browser.request(browser.approveAtGitHub(await browser.request(`${board.url}/sign-in`)));
+    expect((await browser.request(`${board.url}/sign-in`)).headers.get("Location")).toBe("/");
     expect(await read("/")).toContain("comet");
   } finally {
     board.github.answer = answer;

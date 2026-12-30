@@ -70,13 +70,9 @@ export function authorizeUrl(clientId: string, callback: string, state: string, 
   return url.toString();
 }
 
-export async function identify(
-  credentials: Credentials,
-  callback: string,
-  code: string,
-  verifier: string,
-  beforeRevoking: (person: number) => Promise<void>,
-): Promise<{ user: User; listing: Listing }> {
+type Identified = { user: User; listing: Listing };
+
+export async function identify(credentials: Credentials, callback: string, code: string, verifier: string): Promise<Identified & { token: string }> {
   const response = await send(`${SITE}/login/oauth/access_token`, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -92,14 +88,13 @@ export async function identify(
   if (answer.error === "bad_verification_code") throw new SignInExpired("GitHub's code expired or was already used");
   if (typeof answer.access_token !== "string" || !answer.access_token)
     throw new GitHubUnavailable(`GitHub refused the sign-in: ${String(answer.error ?? response.status)}`);
-  try {
-    const token = `Bearer ${answer.access_token}`;
-    const [user, listing] = await Promise.all([call("/user", token).then(read).then(asUser), listPushable(token)]);
-    await beforeRevoking(user.id);
-    return { user, listing };
-  } finally {
-    await deleteUserToken(credentials, answer.access_token);
-  }
+  return { ...(await readPerson(answer.access_token)), token: answer.access_token };
+}
+
+export async function readPerson(token: string): Promise<Identified> {
+  const authorization = `Bearer ${token}`;
+  const [user, listing] = await Promise.all([call("/user", authorization).then(read).then(asUser), listPushable(authorization)]);
+  return { user, listing };
 }
 
 async function listPushable(token: string): Promise<Listing> {
@@ -150,15 +145,6 @@ async function openInstallation(jwt: string, installation: { id?: unknown; suspe
   const { token } = ((await read(opened)) ?? {}) as { token?: unknown };
   if (typeof token !== "string" || !token) throw new GitHubUnavailable("GitHub gave the app no access");
   return token;
-}
-
-async function deleteUserToken({ clientId, clientSecret }: Credentials, token: string): Promise<void> {
-  const authorization = `Basic ${btoa(`${clientId}:${clientSecret}`)}`;
-  const response = await call(`/applications/${encodeURIComponent(clientId)}/token`, authorization, {
-    method: "DELETE",
-    body: JSON.stringify({ access_token: token }),
-  }).catch(() => undefined);
-  if (!response?.ok) console.warn("github_user_token_kept", response?.status);
 }
 
 export class RepositoryApp {

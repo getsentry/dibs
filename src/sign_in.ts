@@ -7,16 +7,19 @@ import {
 import { type Refusal, STATUS_OF_REFUSAL } from "./access.ts";
 import { type Session, SESSION_MS } from "./account.ts";
 import { credentials, type Env, installUrl, isBlockedAccount, type Person } from "./env.ts";
-import { authorizeUrl, base64url, GitHubUnavailable, identify, type Repository, SignInExpired } from "./github.ts";
+import { authorizeUrl, base64url, GitHubUnavailable, identify, readPerson, type Repository, SignInExpired } from "./github.ts";
 import { isKnownApp } from "./known_apps.ts";
 import { landingPage } from "./landing.ts";
 import { letterOf } from "./logo.ts";
 import { askToSignOut, boardPage, consentPage, guestsPage, homePage, invitationPage, message, messagesPage, missingPage, welcomePage } from "./pages.ts";
 import { listProjects } from "./projects.ts";
+import { openToken, sealToken } from "./sealed_token.ts";
 import { oneLine, sha256 } from "./text.ts";
 
 const STATE_COOKIE = "__Host-github-state";
 const SESSION_COOKIE = "__Host-dibs";
+const GITHUB_COOKIE = "__Host-dibs-github";
+const GITHUB_TOKEN_SECONDS = 8 * 60 * 60;
 const PAGE_STATE = "page.";
 const SIGN_OUT_STATE = "signout.";
 const TEN_MINUTES = 600;
@@ -62,7 +65,7 @@ export async function comeBack(request: Request, env: Env): Promise<Response> {
     const resumed = await env.OAUTH_PROVIDER.finishUpstream<{ verifier: string }>(request);
     const code = answer.get("code");
     if (answer.has("error") || !code) return redirect(resumed.headers, denied(resumed.request));
-    const person = await signIn(env, code, resumed.data.verifier);
+    const { person } = await signIn(env, code, resumed.data.verifier);
     if (!person) return signedOutMeanwhile(resumed.headers);
     const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
       request: resumed.request,
@@ -234,15 +237,31 @@ export async function join(request: Request, env: Env, name: string): Promise<Re
   return redirect(new Headers(), `/${name}`, 303);
 }
 
-export function viewSignIn(request: Request, env: Env): Promise<Response> {
-  const to = new URL(request.url).searchParams.get("to") ?? "/";
-  return goToGitHub(env, PAGE_STATE, RETURN_PATH.test(to) ? to : "/");
+export async function viewSignIn(request: Request, env: Env): Promise<Response> {
+  const asked = new URL(request.url).searchParams.get("to") ?? "/";
+  const to = RETURN_PATH.test(asked) ? asked : "/";
+  return (await refreshProjects(request, env)) ? redirect(new Headers(), to, 303) : goToGitHub(env, PAGE_STATE, to);
+}
+
+async function refreshProjects(request: Request, env: Env): Promise<boolean> {
+  const startedAt = Date.now();
+  const session = await sessionOf(request, env);
+  const sealed = cookie(request, GITHUB_COOKIE);
+  const token = session && sealed && (await openToken(sealed, env.GITHUB_CLIENT_SECRET, cookie(request, SESSION_COOKIE)!));
+  if (!token) return false;
+  try {
+    const { user, listing } = await readPerson(token);
+    return user.id === session.person.id && Boolean(await env.accountOf(user.id).signIn(user, listing, startedAt));
+  } catch (error) {
+    if (error instanceof GitHubUnavailable) return false;
+    throw error;
+  }
 }
 
 export async function leave(request: Request, env: Env): Promise<Response> {
   if (!isFromHere(request, env)) return notFromHere();
   await closeSession(request, env);
-  return redirect(new Headers({ "Set-Cookie": setCookie(SESSION_COOKIE, "", 0) }), "/", 303);
+  return redirect(forgetCookies(), "/", 303);
 }
 
 async function visitOf(request: Request, env: Env, name: string) {
@@ -263,7 +282,7 @@ function refuse(env: Env, login: string, name: string, reason: Refusal | "too_of
 }
 
 function welcome(request: Request, env: Env, to?: string): Response {
-  const headers = cookie(request, SESSION_COOKIE) ? new Headers({ "Set-Cookie": setCookie(SESSION_COOKIE, "", 0) }) : new Headers();
+  const headers = cookie(request, SESSION_COOKIE) ? forgetCookies() : new Headers();
   return to ? welcomePage(toolsUrl(env), to, headers) : landingPage(toolsUrl(env), headers, env.CONTACT_URL);
 }
 
@@ -297,11 +316,12 @@ async function finishPageSignIn(request: Request, env: Env, answer: URLSearchPar
   const code = answer.get("code");
   if (!code) return message("Not signed in", "GitHub didn't sign you in. Open the page to try again.", 403, headers);
   try {
-    const person = await signIn(env, code, started.verifier);
+    const { person, token: githubToken } = await signIn(env, code, started.verifier);
     const token = person && (await env.accountOf(person.id).openSession(person.generation));
     if (!token) return signedOutMeanwhile(headers);
     await closeSession(request, env);
     headers.append("Set-Cookie", setCookie(SESSION_COOKIE, token, SESSION_MS / 1000));
+    headers.append("Set-Cookie", setCookie(GITHUB_COOKIE, await sealToken(githubToken, env.GITHUB_CLIENT_SECRET, token), GITHUB_TOKEN_SECONDS));
     return redirect(headers, RETURN_PATH.test(started.to) ? started.to : "/", 303);
   } catch (error) {
     return explain(error);
@@ -321,7 +341,7 @@ async function finishSignOut(request: Request, env: Env, answer: URLSearchParams
   const code = answer.get("code");
   if (!started || !code) return message("You're still signed in", "GitHub didn't confirm who you are. Open the page again.", 400, headers);
   try {
-    const { user } = await identifyPerson(env, code, started.verifier);
+    const { user } = await identify(credentials(env), callback(env), code, started.verifier);
     await env.accountOf(user.id).signOut();
     return message("You're signed out", `Every app and browser that used dibs as ${user.login} has to sign in again.`, 200, headers);
   } catch (error) {
@@ -334,14 +354,11 @@ function startedBy(request: Request, answer: URLSearchParams): { verifier: strin
   return state && verifier && state === answer.get("state") ? { verifier, to } : undefined;
 }
 
-const identifyPerson = (env: Env, code: string, verifier: string) =>
-  identify(credentials(env), callback(env), code, verifier, (person) => env.accountOf(person).expectOwnRevocation());
-
-async function signIn(env: Env, code: string, verifier: string): Promise<Person | undefined> {
+async function signIn(env: Env, code: string, verifier: string): Promise<{ person: Person | undefined; token: string }> {
   const startedAt = Date.now();
-  const { user, listing } = await identifyPerson(env, code, verifier);
+  const { user, listing, token } = await identify(credentials(env), callback(env), code, verifier);
   if (isBlockedAccount(env, user.id)) throw new Blocked();
-  return env.accountOf(user.id).signIn(user, listing, startedAt);
+  return { person: await env.accountOf(user.id).signIn(user, listing, startedAt), token };
 }
 
 const signedOutMeanwhile = (headers: Headers) => message("Start again", "You signed out everywhere just now.", 400, headers);
@@ -381,6 +398,8 @@ function cookie(request: Request, name: string): string | undefined {
   const cookies = (request.headers.get("Cookie") ?? "").split(";").map((part) => part.trim());
   return cookies.find((part) => part.startsWith(`${name}=`))?.slice(name.length + 1) || undefined;
 }
+
+const forgetCookies = () => new Headers([SESSION_COOKIE, GITHUB_COOKIE].map((name) => ["Set-Cookie", setCookie(name, "", 0)]));
 
 const setCookie = (name: string, value: string, seconds: number) =>
   `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${seconds}`;

@@ -10,7 +10,6 @@ const DAY = 24 * HOUR;
 const FRESH_MS = 10 * MINUTE;
 export const SESSION_MS = 30 * DAY;
 const UNUSED_MS = 40 * DAY;
-const OWN_REVOCATION_MS = 10 * MINUTE;
 const LOOKUP_MS = 10 * MINUTE;
 const UNCONFIRMED_LOOKUP_MS = MINUTE / 2;
 const MISSED_LOOKUP_MS = 5 * MINUTE;
@@ -79,26 +78,6 @@ export class Account implements Core {
       this.sql.exec("UPDATE account SET generation = generation + 1, signed_out_at = ?", Date.now());
       this.sql.exec("DELETE FROM sessions");
     });
-  }
-
-  async expectOwnRevocation() {
-    this.keep();
-    const now = Date.now();
-    this.sql.exec(
-      `INSERT INTO limits (kind, since, count) VALUES ('own_revocations', ?1, 1)
-       ON CONFLICT (kind) DO UPDATE SET count = iif(since <= ?2, 1, count + 1), since = ?1`,
-      now,
-      now - OWN_REVOCATION_MS,
-    );
-    if ((await this.storage.alarm()) === null) await this.storage.setAlarm(now + DAY);
-  }
-
-  async revoked() {
-    if (!this.isKept) return;
-    const own = this.sql
-      .exec("UPDATE limits SET count = count - 1 WHERE kind = 'own_revocations' AND count > 0 AND since > ? RETURNING count", Date.now() - OWN_REVOCATION_MS)
-      .toArray();
-    if (!own.length) await this.signOut();
   }
 
   async openSession(generation: number): Promise<string | undefined> {
