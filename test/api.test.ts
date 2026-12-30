@@ -132,6 +132,11 @@ it("gives apps a short board as a resource, and says why when it can't", async (
   await agent.call("say", { repository: "acme/rocket", branch: "resource", text: "@bob The first", to: "t" + long.id });
   const mine = async () => (await read("dibs://board/acme/rocket")).threads.find((its: any) => its.id === long.id);
   expect(await mine()).toMatchObject({ awaitsYou: true, yourBranches: ["feature/deep/answers"] });
+  await agent.call("say", { repository: "acme/rocket", branch: "resource", text: "And the second", to: "t" + long.id });
+  expect((await mine()).asked.text).toBe("@bob The first");
+  await board.sql("UPDATE agents SET called_at = called_at - 3600000 WHERE branch = 'feature/deep/answers'");
+  await agent.call("check_in", { repository: "acme/rocket", branch: "resource" });
+  expect(await mine()).toMatchObject({ awaitsYou: true, yourBranches: [] });
   for (const [i, login] of ["erin", "frank"].entries()) {
     const other = await signedIn(board, board.github.account(30 + i, login, true));
     for (let n = 0; n < 7; n++) await other.call("say", { repository: "acme/rocket", branch: `talk-${n}`, text: `Hello ${n}` });

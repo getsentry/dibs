@@ -20,6 +20,7 @@ export type BoardView = {
     agents: number[];
     total: number;
     awaitsYou: boolean;
+    askedIn: number | null;
     yourBranches: string[];
     messages: { id: number; person: number; name: string; text: string; at: number; canDelete: boolean }[];
   }[];
