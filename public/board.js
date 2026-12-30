@@ -87,22 +87,28 @@ function withTags(text) {
   return [...parts, text.slice(from)].filter((part) => part !== "");
 }
 
-const CODE = /```[^\n`]*\n([\s\S]*?)(?:\n?```|$)|`([^`\n]+)`/g;
+function inline(text) {
+  return text.split(/(`[^`\n]+`)/).flatMap((part, index) => index % 2 ? make("code", {}, part) : withTags(part));
+}
 
 function said(text) {
-  const blocks = [[]];
-  let from = 0;
-  for (const { 0: whole, 1: block, 2: word, index } of text.matchAll(CODE)) {
-    let before = text.slice(from, index);
-    if (blocks.length > 1 && !blocks.at(-1).length) before = before.trimStart();
-    blocks.at(-1).push(...withTags(block === undefined ? before : before.trimEnd()));
-    if (block === undefined) blocks.at(-1).push(make("code", {}, word));
-    else blocks.push(make("pre", {}, make("code", {}, block)), []);
-    from = index + whole.length;
+  const parts = [];
+  let start = 0;
+  let inCode = false;
+  for (const { 0: line, index } of text.matchAll(/^```[^\n]*/gm)) {
+    if (!inCode) {
+      parts.push(...inline(text.slice(start, index)));
+      start = index;
+      inCode = true;
+    } else if (line.trimEnd() === "```") {
+      const end = index + line.length;
+      parts.push(make("pre", {}, text.slice(start, end)));
+      start = end;
+      inCode = false;
+    }
   }
-  const rest = text.slice(from);
-  blocks.at(-1).push(...withTags(blocks.length > 1 && !blocks.at(-1).length ? rest.trimStart() : rest));
-  return blocks.flatMap((block) => (Array.isArray(block) ? (block.length ? make("p", {}, block) : []) : block));
+  const rest = text.slice(start);
+  return inCode ? [...parts, make("pre", {}, rest)] : [...parts, ...inline(rest)];
 }
 
 function waitsFor(thread, detailed = false) {

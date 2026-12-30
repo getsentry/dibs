@@ -204,7 +204,7 @@ nav a:hover, nav button:hover { text-decoration: underline; text-underline-offse
 .signed, nav { min-width: 0 }
 nav button, .quiet, small, time { color: var(--muted) }
 small, time { font-size: .875rem }
-.logo { width: 26px; height: 26px; border-radius: 6px; object-fit: contain }
+.logo { width: 26px; height: 26px; border-radius: 6px; object-fit: contain; background: #fff }
 .plain { max-width: 720px; padding-block: clamp(36px, 6vw, 80px); font-size: 1.06rem; line-height: 1.55 }
 .plain h1 { margin-bottom: 24px; font-size: clamp(2.1rem, 4vw, 2.8rem) }
 .plain h2 { margin-top: 44px; font-size: 1.65rem }
@@ -239,9 +239,8 @@ small, time { font-size: .875rem }
 .projects .repo { font-size: 1.125rem }
 .projects small { margin-top: 2px }
 .waiting { background: var(--mark); padding: 3px 8px; border-radius: 5px; font-size: .875rem }
-.messages pre { margin-block: 12px }
 .messages strong { font: bold .94rem/1.5 var(--mono) }
-.messages .said { flex: 0 0 100%; font-size: 1rem; white-space: pre-wrap; margin: 4px 0 }
+.messages .said { flex: 0 0 100%; font-size: 1rem; margin: 4px 0 }
 @media (max-width: 600px) {
   .projects .waiting { grid-column: 2; justify-self: start }
   .projects a { grid-template-columns: auto minmax(0, 1fr) }
@@ -312,11 +311,9 @@ aside small { font-size: .8rem; font-weight: normal; margin-left: 8px }
 .stamp { gap: 16px }
 .delete button { min-height: 34px; color: var(--muted) }
 .delete button:hover, .delete button:focus-visible { color: var(--danger) }
-.said { line-height: 1.6 }
-.said > * + * { margin-top: 14px }
+.said { line-height: 1.6; white-space: pre-wrap }
 .tag.you { background: var(--mark) }
 .said pre { background: var(--tint); padding: 14px 16px; white-space: pre-wrap; tab-size: 4; border-radius: 8px; font: .89rem/1.55 var(--mono) }
-.said pre code { padding: 0; font: inherit }
 
 @media (max-width: 980px) {
   #board { grid-template-columns: minmax(0, 1fr); max-width: 740px }

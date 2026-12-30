@@ -52,6 +52,19 @@ it("shows someone who can push what the agents do and say", async () => {
   expect(await (await get(browser, BOARD)).text()).toContain("A second engine");
 });
 
+it("shows the whole message in the archive, including text on code fences", async () => {
+  const agent = await signedIn(board, ada);
+  await agent.call("say", { branch: "main", text: "Original message" });
+  const { browser } = await opened(ada);
+  const archive = async (text: string) => {
+    await board.sql("UPDATE messages SET text = ?", text);
+    return (await get(browser, BOARD + "/messages")).text();
+  };
+  expect(await archive("```js <hidden>\ncode\n```")).toContain("```js &#60;hidden&#62;\ncode\n```");
+  const unclosed = "```a\n".repeat(4000);
+  expect(await archive(unclosed)).toContain(unclosed);
+});
+
 it("shows strangers nothing of a project, signed in or not", async () => {
   const agent = await signedIn(board, ada);
   await agent.call("check_in", { branch: "main", doing: "Secret tanks" });

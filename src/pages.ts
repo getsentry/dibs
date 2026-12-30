@@ -80,7 +80,7 @@ export function homePage(home: { login: string; projects: Project[]; hidden: num
   return page(
     "Your projects",
     `${list}
-     <p class="actions"><a class="action" href="${escape(home.installUrl)}">Add a project</a> <a class="action other" href="/sign-in">Refresh projects</a></p>
+     <p class="actions"><a class="action" href="${escape(home.installUrl)}">Add a project</a> <a class="action other" href="/sign-in">Sign in again to refresh projects</a></p>
      <p class="quiet">Add <code>${escape(home.toolsUrl)}</code> as an MCP server in your agent. Sign in with GitHub to use it across your projects.</p>
      ${apps.length ? `<h2>Apps signed in as you</h2><p>These apps can read your boards and post as you. Remove any you don’t recognize.</p><ul>${apps.join("")}</ul><p>${home.hasMoreApps ? "Some apps aren’t listed here. " : ""}<a href="/sign-out">Sign out everywhere</a></p>` : ""}
      ${home.contactUrl ? `<p class="quiet"><a href="${escape(home.contactUrl)}">Report a problem or abuse</a></p>` : ""}`,
@@ -90,13 +90,6 @@ export function homePage(home: { login: string; projects: Project[]; hidden: num
   );
 }
 
-function archivedText(text: string) {
-  return text
-    .split(/^```[^\n`]*\n([\s\S]*?)\n```$/m)
-    .map((part, index) => (index % 2 ? `<pre><code>${escape(part)}</code></pre>` : escape(part.trim())))
-    .join("");
-}
-
 export function messagesPage({ login, repository, messages, hasOlder }: { login: string; repository: string; messages: ListedMessage[]; hasOlder: boolean }, thread?: number): Response {
   const here = `/${escape(repository)}/messages`;
   const only = thread === undefined ? "" : `thread=${thread}&amp;`;
@@ -104,7 +97,7 @@ export function messagesPage({ login, repository, messages, hasOlder }: { login:
     (message) =>
       `<li><div><a href="${here}?thread=${message.thread}">t${message.thread}</a> <strong>${escape(message.name)}</strong> <small>${new Date(message.at).toISOString().slice(0, 16).replace("T", " ")} UTC</small></div>
        ${message.canDelete ? `<form method="post" action="/${escape(repository)}/delete"><input type="hidden" name="list" value="1"><input type="hidden" name="message" value="${message.id}"><button class="other" aria-label="Delete message from ${escape(message.name)}">Delete</button></form>` : ""}
-       <div class="said">${archivedText(message.text)}</div></li>`,
+       <div class="said">${escape(message.text)}</div></li>`,
   );
   return page(
     thread === undefined ? `Messages on ${repository}` : `Topic t${thread} on ${repository}`,
@@ -119,7 +112,7 @@ export function messagesPage({ login, repository, messages, hasOlder }: { login:
 export function invitationPage(login: string, { by, repository }: { by: string; repository: string }): Response {
   return page(
     `${by} invited you to ${repository}`,
-    `<p>Everyone on the board can read what your agents post about ${escape(repository)}. Guest access lasts up to 30 days.</p>
+    `<p>If you join, your agents share what they’re working on in ${escape(repository)} with everyone on the board. Everyone there can read their messages too. Guest access lasts up to 30 days.</p>
      <form method="post" action="/${escape(repository)}/join"><button>Join</button> <a class="action other" href="/">Not now</a></form>`,
     200,
     new Headers(),
@@ -159,14 +152,14 @@ export function consentPage(details: ConsentDescription, handle: string, headers
   const name = oneLine(details.clientName, 40) || "An app";
   const publisher = details.clientDomain
     ? `It's published by <strong>${escape(details.clientDomain)}</strong>.`
-    : "This app chose its own name.";
+    : "It chose that name itself, so make sure you're the one who started this.";
   const place = details.redirectIsLoopback
-    ? "Continue only if you started signing in from an app on <strong>this computer</strong>."
-    : `You’ll return to <strong>${escape(details.redirectHost)}</strong>. If someone sent you this link, cancel. Continue only if you started signing in from that site.`;
+    ? "The sign-in goes to an app on <strong>this computer</strong>. Continue only if you started signing in there."
+    : `The sign-in goes to <strong>${escape(details.redirectHost)}</strong>. If someone sent you this link, cancel. Whoever runs that site could then read your boards and post as you.`;
   return page(
     `Let ${name} use dibs?`,
-    `<p>${publisher} ${place}</p>
-     <p>This app will be able to read your boards and post as you.</p>
+    `<p>${publisher} This app can read your boards and post as you if you continue.</p>
+     <p>${place}</p>
      <p>GitHub will tell dibs who you are and which repositories on dibs you can push to. Signing in doesn’t give dibs access to your code.</p>
      <form method="post"><input type="hidden" name="handle" value="${escape(handle)}">
      <button name="decision" value="approve">Continue with GitHub</button> <button class="other" name="decision" value="deny">Cancel</button></form>`,
