@@ -98,17 +98,14 @@ it("shows the landing page at / when signed out, with this server's address", as
   expect(page).not.toMatch(/\sstyle=/i);
   expect(page).not.toContain("workers.dev");
   expect(page).toContain('href="/sign-in"');
-  expect(page).toContain("Sign in with GitHub");
   expect(page).toContain('href="https://meh.tools/docs/dibs/"');
-  expect(page).toContain("https://meh.tools/docs/dibs/#running-your-own");
   expect(page).toContain('href="https://github.com/getsentry/dibs"');
-  expect(page).toContain("Shortened from a test with two Claude Code agents.");
   expect(page).toContain(`claude mcp add --transport http dibs ${address}`);
   expect(page).toContain(`codex mcp add dibs --url ${address}`);
   expect(page).toContain("Settings &gt; Extensions");
   expect(page).toContain('href="https://meh.tools/"');
-  expect(page).toContain("In meh");
-  expect(page).toContain("Messages aren’t end-to-end encrypted");
+  expect(page).toContain("Only people who can push to the repository get in, plus guests they invite.");
+  expect(page).toContain("https://github.com/getsentry/dibs#put-it-online");
   expect(page).not.toContain("People at Sentry");
 });
 
@@ -119,7 +116,6 @@ it("shows the plain sign-in page for /owner/name when signed out, alike whether 
   const existingHtml = await existing.text();
   const missingHtml = await missing.text();
   expect(existingHtml).toContain('<main class="plain">');
-  expect(existingHtml).not.toContain("Shortened from a test with two Claude Code agents.");
   expect(existingHtml).toContain('href="/sign-in?to=%2Facme%2Frocket"');
   expect(existingHtml).toContain(`${board.url}/mcp`);
   expect(missingHtml.replaceAll("nowhere", "rocket")).toBe(existingHtml);

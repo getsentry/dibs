@@ -108,6 +108,10 @@ q { quotes: '"' '"' }
 .plain h1 { color: var(--hot); font-weight: bold; margin-bottom: 20px }
 .plain h2 { color: var(--hot); margin-top: 40px }
 .plain p, .prose p { margin-top: 12px; text-wrap: pretty }
+.prose ul { margin: 0; padding: 0; list-style: none }
+.prose li { padding-left: 2ch; text-indent: -2ch; text-wrap: pretty }
+.prose li + li { margin-top: 8px }
+.prose li::before { content: "* "; color: var(--hot) }
 .plain h1 + p { margin-top: 0 }
 h3 { color: var(--work); margin-top: 24px }
 :is(.plain, .prose) :is(strong, p code) { color: var(--bright) }
@@ -153,7 +157,6 @@ small { font-size: inherit }
 .intro .action { margin-top: 20px }
 .shot { margin-top: 20px; border: 1px solid var(--line); font-size: 14px; line-height: 1.6 }
 .shot .log { padding-block: 8px }
-.shot figcaption { padding: 2px var(--edge); border-top: 1px solid var(--line); color: var(--muted) }
 .shot .line { grid-template-columns: 5.6ch 19ch minmax(0, 1fr) }
 .shot .chat { grid-template-columns: 9ch minmax(0, 1fr) }
 .chat .nick { grid-column: 1 }
