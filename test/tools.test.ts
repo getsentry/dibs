@@ -68,6 +68,11 @@ it("starts its instructions with what to do, short enough for agents that list o
   expect(first.length).toBeLessThanOrEqual(170);
 });
 
+it("has Antigravity show check_in from the start, since it gives agents only the names of other tools", async () => {
+  const { tools } = await ada.client.listTools();
+  expect(tools.filter(({ _meta }) => _meta?.["antigravity/alwaysLoad"]).map(({ name }) => name)).toEqual(["check_in"]);
+});
+
 it("finds who touches the same issue or file, whatever they call it", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Bigger", touches: ["#690", "src/tank.rs"] });
   expect((await bob.call("check_in", { branch: "a", doing: "Something else for #690" })).text).toMatch(/ada:tanks[^\n]+Both say: #690/);

@@ -118,6 +118,7 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
             name: z.string().max(100).optional().describe('What others call you here: one to three words for your work, such as "dialogs" or "fuel pump". Not a hash or an ID. Send it the first time'),
           }),
           annotations: { destructiveHint: false, openWorldHint: false },
+          _meta: { "antigravity/alwaysLoad": true },
         },
         async ({ repository, branch, ...work }) => answer(await checkIn(env, person, repository, branch, work)),
       );
