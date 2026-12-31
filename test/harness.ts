@@ -14,10 +14,13 @@ import { Board } from "../src/board.ts";
 import type { Env } from "../src/env.ts";
 import type { Storage } from "../src/host.ts";
 import { Database } from "../src/hosts/node/database.ts";
+import { Encryption } from "../src/hosts/postgres/encryption.ts";
+import { PostgresKeyValues } from "../src/hosts/postgres/key_values.ts";
 import { MemoryDatabase } from "../src/hosts/postgres/memory_database.ts";
 import { CLIENT_ID, CLIENT_SECRET, FakeGitHub, PRIVATE_KEY, REPOSITORY } from "./fake_github.ts";
 
 export type Account = ReturnType<FakeGitHub["account"]>;
+export const DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 export const WEBHOOK_SECRET = "webhook-secret";
 export const APP_CALLBACK = "http://127.0.0.1:3456/callback";
 
@@ -159,7 +162,8 @@ async function startNode(github: FakeGitHub, port: number, settings: Record<stri
 }
 
 async function startPostgres(github: FakeGitHub, port: number, settings: Record<string, string>, limits: Record<string, number>): Promise<Running> {
-  const { child, stop } = await startChild("test/postgres_host.ts", github, port, settings, limits, { EMPTY_POSTGRES: process.env.EMPTY_POSTGRES!, CRON_SECRET: "cron" });
+  const { child, stop } = await startChild("test/postgres_host.ts", github, port, settings, limits, { EMPTY_POSTGRES: process.env.EMPTY_POSTGRES!, CRON_SECRET: "cron", DATA_KEY });
+  const encryption = new Encryption(DATA_KEY);
   const answers = new Map<number, (rows: any[]) => void>();
   child.on("message", ({ id, rows }: { id: number; rows: any[] }) => answers.get(id)?.(rows));
   let asked = 0;
@@ -171,23 +175,27 @@ async function startPostgres(github: FakeGitHub, port: number, settings: Record<
   return {
     storageOf: async (kind, id) => async (statement, ...values) => {
       for (;;) {
-        const [saved] = await query("SELECT version, data FROM dibs_objects WHERE kind = $1 AND id = $2", [kind.toLowerCase(), id]);
+        const [saved] = await query("SELECT version, data FROM dibs_encrypted_objects WHERE kind = $1 AND id = $2", [kind.toLowerCase(), id]);
         const database = new MemoryDatabase();
-        database.load(saved?.data);
+        database.load(saved && encryption.decrypt(saved.data, "object", kind.toLowerCase(), id));
         if (kind === "Board") new Board({ id, sql: database } as unknown as Storage, {} as Env);
         database.markSaved();
         const rows = database.exec(statement, ...(values as any[])).toArray();
         if (!database.hasChanged) return rows;
         const written = await query(
           saved
-            ? "UPDATE dibs_objects SET version = gen_random_uuid(), data = $3 WHERE kind = $1 AND id = $2 AND version = $4 RETURNING id"
-            : "INSERT INTO dibs_objects (kind, id, version, data) VALUES ($1, $2, gen_random_uuid(), $3) ON CONFLICT DO NOTHING RETURNING id",
-          [kind.toLowerCase(), id, database.save(), ...(saved ? [saved.version] : [])],
+            ? "UPDATE dibs_encrypted_objects SET version = gen_random_uuid(), data = $3 WHERE kind = $1 AND id = $2 AND version = $4 RETURNING id"
+            : "INSERT INTO dibs_encrypted_objects (kind, id, version, data) VALUES ($1, $2, gen_random_uuid(), $3) ON CONFLICT DO NOTHING RETURNING id",
+          [kind.toLowerCase(), id, encryption.encrypt(database.save(), "object", kind.toLowerCase(), id), ...(saved ? [saved.version] : [])],
         );
         if (written.length) return rows;
       }
     },
-    keyValues: async () => JSON.stringify(await query("SELECT key, value, metadata FROM dibs_key_values")),
+    keyValues: async () => {
+      const entries = new PostgresKeyValues(query as any, encryption);
+      const { keys } = await entries.list();
+      return JSON.stringify(await Promise.all(keys.map(async (entry) => ({ ...entry, value: await entries.get(entry.name) }))));
+    },
     cleanUp: async () => expect((await fetch(`http://127.0.0.1:${port}/cleanup`, { headers: { Authorization: "Bearer cron" } })).status).toBe(204),
     useOneServer: (isOnOneServer) => void child.send({ isOnOneServer }),
     stop,

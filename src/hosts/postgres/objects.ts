@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Core, Remote, Storage } from "../../host.ts";
+import type { Encryption } from "./encryption.ts";
 import { MemoryDatabase } from "./memory_database.ts";
 import type { Query } from "./query.ts";
 
@@ -17,6 +18,7 @@ export class PostgresObjects<Of extends Core> {
 
   constructor(
     private readonly query: Query,
+    private readonly encryption: Encryption,
     private readonly kind: Kind<Of>,
   ) {}
 
@@ -29,7 +31,7 @@ export class PostgresObjects<Of extends Core> {
 
   async runAlarms(until: number) {
     for (;;) {
-      const due = await this.query<{ id: string }>("SELECT id FROM dibs_objects WHERE kind = $1 AND alarm_at <= $2 ORDER BY alarm_at LIMIT $3", [this.kind.name, Date.now(), MOST_ALARMS_AT_ONCE]);
+      const due = await this.query<{ id: string }>("SELECT id FROM dibs_encrypted_objects WHERE kind = $1 AND alarm_at <= $2 ORDER BY alarm_at LIMIT $3", [this.kind.name, Date.now(), MOST_ALARMS_AT_ONCE]);
       if (!due.length) return;
       for (const { id } of due) {
         if (Date.now() >= until) return console.warn("cleanup_unfinished", this.kind.name);
@@ -43,7 +45,7 @@ export class PostgresObjects<Of extends Core> {
       await this.inTurn(id, (kept) => this.change(id, kept, async () => undefined));
     } catch (error) {
       console.error("alarm_failed", this.kind.name, id, error);
-      await this.query("UPDATE dibs_objects SET alarm_at = $3 WHERE kind = $1 AND id = $2", [this.kind.name, id, Date.now() + RETRY_MS]);
+      await this.query("UPDATE dibs_encrypted_objects SET alarm_at = $3 WHERE kind = $1 AND id = $2", [this.kind.name, id, Date.now() + RETRY_MS]);
     }
   }
 
@@ -102,12 +104,12 @@ export class PostgresObjects<Of extends Core> {
 
   private async load(id: number, kept: Kept<Of>) {
     const [saved] = await this.query<Saved>(
-      "SELECT version, alarm_at, CASE WHEN version = $3 THEN NULL ELSE data END AS data FROM dibs_objects WHERE kind = $1 AND id = $2",
+      "SELECT version, alarm_at, CASE WHEN version = $3 THEN NULL ELSE data END AS data FROM dibs_encrypted_objects WHERE kind = $1 AND id = $2",
       [this.kind.name, id, kept.isLoaded ? kept.version : null],
     );
     if (kept.isLoaded && (saved?.version ?? null) === kept.version) return;
     kept.isLoaded = false;
-    kept.database.load(saved?.data ?? undefined);
+    kept.database.load(saved?.data ? this.encryption.decrypt(saved.data, "object", this.kind.name, id) : undefined);
     kept.core.reload();
     kept.version = saved?.version ?? null;
     kept.alarmAt = kept.savedAlarmAt = saved?.alarm_at == null ? null : Number(saved.alarm_at);
@@ -121,9 +123,9 @@ export class PostgresObjects<Of extends Core> {
     const version = randomUUID();
     const saved = await this.query(
       kept.version === null
-        ? "INSERT INTO dibs_objects (kind, id, version, data, alarm_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING version"
-        : "UPDATE dibs_objects SET version = $3, data = $4, alarm_at = $5 WHERE kind = $1 AND id = $2 AND version = $6 RETURNING version",
-      [this.kind.name, id, version, kept.database.save(), kept.alarmAt, ...(kept.version === null ? [] : [kept.version])],
+        ? "INSERT INTO dibs_encrypted_objects (kind, id, version, data, alarm_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING version"
+        : "UPDATE dibs_encrypted_objects SET version = $3, data = $4, alarm_at = $5 WHERE kind = $1 AND id = $2 AND version = $6 RETURNING version",
+      [this.kind.name, id, version, this.encryption.encrypt(kept.database.save(), "object", this.kind.name, id), kept.alarmAt, ...(kept.version === null ? [] : [kept.version])],
     );
     if (!saved.length) return false;
     kept.database.markSaved();
@@ -135,7 +137,7 @@ export class PostgresObjects<Of extends Core> {
 
   private async remove(id: number, kept: Kept<Of>): Promise<boolean> {
     if (kept.version !== null) {
-      const removed = await this.query("DELETE FROM dibs_objects WHERE kind = $1 AND id = $2 AND version = $3 RETURNING version", [this.kind.name, id, kept.version]);
+      const removed = await this.query("DELETE FROM dibs_encrypted_objects WHERE kind = $1 AND id = $2 AND version = $3 RETURNING version", [this.kind.name, id, kept.version]);
       if (!removed.length) return false;
     }
     kept.version = null;

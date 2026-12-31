@@ -3,14 +3,19 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { Storage } from "../src/host.ts";
+import { Encryption } from "../src/hosts/postgres/encryption.ts";
 import { PostgresKeyValues } from "../src/hosts/postgres/key_values.ts";
 import { createPostgresListener } from "../src/hosts/postgres/listener.ts";
+import { MemoryDatabase } from "../src/hosts/postgres/memory_database.ts";
 import { PostgresObjects } from "../src/hosts/postgres/objects.ts";
 import { createTables, type Query } from "../src/hosts/postgres/query.ts";
 import { PostgresRateLimits } from "../src/hosts/postgres/rate_limits.ts";
 import { openEmptyPostgres } from "./empty_postgres.ts";
 import { PRIVATE_KEY } from "./fake_github.ts";
+import { DATA_KEY } from "./harness.ts";
 
+const encryption = new Encryption(DATA_KEY);
+const otherKey = Buffer.alloc(32, 8).toString("base64");
 let database: PGlite;
 let asked: string[] = [];
 const query: Query = async (text, values) => {
@@ -22,7 +27,7 @@ beforeAll(async () => {
   await Promise.all([createTables(query), createTables(query)]);
 });
 beforeEach(async () => {
-  for (const table of ["objects", "key_values", "calls"]) await database.query(`DELETE FROM dibs_${table}`);
+  for (const table of ["encrypted_objects", "encrypted_key_values", "calls"]) await database.query(`DELETE FROM dibs_${table}`);
   asked = [];
 });
 afterEach(() => void vi.useRealTimers());
@@ -53,7 +58,7 @@ class Counter {
 }
 
 const gates = new Map<string, () => Promise<unknown>>();
-const server = () => new PostgresObjects<Counter>(query, { name: "counter", type: Counter, create: (storage) => new Counter(storage) });
+const server = () => new PostgresObjects<Counter>(query, encryption, { name: "counter", type: Counter, create: (storage) => new Counter(storage) });
 
 it("shows one server what another one wrote", async () => {
   const [one, other] = [server(), server()];
@@ -68,7 +73,7 @@ it("keeps what a new version adds to old data, also when the first call only rea
       (this as any).storage.sql.exec("INSERT INTO counts (amount) SELECT 5 WHERE NOT EXISTS (SELECT 1 FROM counts WHERE amount = 5)");
     }
   }
-  const newer = new PostgresObjects<Counter>(query, { name: "counter", type: Counter, create: (storage) => new Newer(storage) });
+  const newer = new PostgresObjects<Counter>(query, encryption, { name: "counter", type: Counter, create: (storage) => new Newer(storage) });
   expect(await newer.get(7).total()).toBe(6);
   expect(await server().get(7).total()).toBe(6);
 });
@@ -97,7 +102,7 @@ it("keeps what a failed call wrote, as every host does", async () => {
 it("never brings back what it couldn't write", async () => {
   let isAway = false;
   const flaky: Query = (text, values) => (isAway && text.startsWith("UPDATE") ? Promise.reject(new Error("away")) : query(text, values));
-  const counter = new PostgresObjects<Counter>(flaky, { name: "counter", type: Counter, create: (storage) => new Counter(storage) }).get(7);
+  const counter = new PostgresObjects<Counter>(flaky, encryption, { name: "counter", type: Counter, create: (storage) => new Counter(storage) }).get(7);
   await counter.add(1);
   isAway = true;
   await expect(counter.add(10)).rejects.toThrow("away");
@@ -108,9 +113,9 @@ it("never brings back what it couldn't write", async () => {
 it("cleans up the others when one can't be read, and tries that one later", async () => {
   await server().get(7).add(101);
   await server().get(8).add(101);
-  await database.query("UPDATE dibs_objects SET data = $1, alarm_at = 1 WHERE id = 7", [new Uint8Array([1, 2, 3])]);
+  await database.query("UPDATE dibs_encrypted_objects SET data = $1, alarm_at = 1 WHERE id = 7", [new Uint8Array([1, 2, 3])]);
   await server().runAlarms(Date.now() + 5_000);
-  const left = (await database.query<{ id: number; alarm_at: number }>("SELECT id, alarm_at FROM dibs_objects")).rows;
+  const left = (await database.query<{ id: number; alarm_at: number }>("SELECT id, alarm_at FROM dibs_encrypted_objects")).rows;
   expect(left.map(({ id }) => id)).toEqual([7]);
   expect(Number(left[0]!.alarm_at)).toBeGreaterThan(Date.now());
 });
@@ -134,14 +139,14 @@ it("runs an alarm that's due before the next call, or at the cleanup", async () 
   await one.get(8).add(101);
   expect(await other.get(7).add(1)).toBe(1);
   await other.runAlarms(Date.now() + 5_000);
-  expect((await database.query("SELECT id FROM dibs_objects")).rows).toEqual([{ id: 7 }]);
+  expect((await database.query("SELECT id FROM dibs_encrypted_objects")).rows).toEqual([{ id: 7 }]);
   expect(await one.get(8).total()).toBe(0);
   expect(await one.get(7).total()).toBe(1);
 });
 
 it("keeps values until they expire, and lists them in pages", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
-  const values = new PostgresKeyValues(query);
+  const values = new PostgresKeyValues(query, encryption);
   await values.put("grant:1:a", '{"a":1}', { expirationTtl: 60, metadata: { of: 1 } });
   await values.put("grant:1:b", "b");
   await values.put("grant_1:c", "c");
@@ -154,7 +159,60 @@ it("keeps values until they expire, and lists them in pages", async () => {
   vi.setSystemTime(1_060_000);
   expect(await values.get("grant:1:a")).toBeNull();
   await values.forgetExpired();
-  expect((await database.query("SELECT key FROM dibs_key_values ORDER BY key")).rows).toHaveLength(3);
+  expect((await database.query("SELECT key FROM dibs_encrypted_key_values ORDER BY key")).rows).toHaveLength(3);
+});
+
+it("keeps nothing readable in the database but numbers, names of entries and times", async () => {
+  await server().get(7).add(1);
+  await new PostgresKeyValues(query, encryption).put("grant:1:a", "a secret value", { metadata: { login: "ada-lovelace" } });
+  const stored = [...(await database.query<{ data: Uint8Array }>("SELECT * FROM dibs_encrypted_objects")).rows, ...(await database.query<{ data: Uint8Array }>("SELECT * FROM dibs_encrypted_key_values")).rows];
+  expect(stored.map((row) => Object.keys(row))).toEqual([["kind", "id", "version", "data", "alarm_at"], ["key", "data", "expires_at"]]);
+  for (const { data } of stored) {
+    expect(data[0]).toBe(1);
+    expect(Buffer.from(data).toString("latin1")).not.toMatch(/a secret value|ada-lovelace|SQLite format/);
+    expect(() => new Encryption(otherKey).decrypt(data, "object", "counter", 7)).toThrow();
+  }
+});
+
+it("refuses a board that was moved, changed or written by someone without the key", async () => {
+  await server().get(7).add(1);
+  await server().get(8).add(2);
+  const plain = new MemoryDatabase();
+  plain.exec("CREATE TABLE counts (amount INTEGER NOT NULL)");
+  const rows = async () => (await database.query("SELECT * FROM dibs_encrypted_objects ORDER BY id")).rows;
+  const before = await rows();
+  for (const change of [
+    () => database.query("UPDATE dibs_encrypted_objects SET data = (SELECT data FROM dibs_encrypted_objects WHERE id = 8) WHERE id = 7"),
+    () => database.query("UPDATE dibs_encrypted_objects SET data = set_byte(data, 40, get_byte(data, 40) # 1) WHERE id = 7"),
+    () => database.query("UPDATE dibs_encrypted_objects SET data = $1 WHERE id = 7", [plain.save()]),
+  ]) {
+    await change();
+    const changed = await rows();
+    await expect(server().get(7).add(5)).rejects.toThrow();
+    expect(await rows()).toEqual(changed);
+    await database.query("UPDATE dibs_encrypted_objects SET data = $1 WHERE id = 7", [(before[0] as { data: Uint8Array }).data]);
+  }
+  expect(await server().get(7).total()).toBe(1);
+});
+
+it("refuses a sign-in that was moved to someone else, and lets nobody make one last longer", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+  const values = new PostgresKeyValues(query, encryption);
+  await values.put("token:1:a", "a", { expirationTtl: 60 });
+  await database.query("INSERT INTO dibs_encrypted_key_values (key, data) SELECT 'token:2:a', data FROM dibs_encrypted_key_values");
+  await expect(values.get("token:2:a")).rejects.toThrow();
+  expect((await values.list({ prefix: "token:" })).keys).toEqual([{ name: "token:1:a", expiration: 1_060 }, { name: "token:2:a" }]);
+  await database.query("UPDATE dibs_encrypted_key_values SET expires_at = NULL");
+  vi.setSystemTime(1_060_000);
+  expect(await values.get("token:1:a")).toBeNull();
+});
+
+it("doesn't start without a key, and answers nothing with another one than before", async () => {
+  await new PostgresKeyValues(query, encryption).checkKey();
+  await new PostgresKeyValues(query, encryption).checkKey();
+  await expect(new PostgresKeyValues(query, new Encryption(otherKey)).checkKey()).rejects.toThrow("isn't the one");
+  for (const key of [undefined, "", "short", `${DATA_KEY}A`, Buffer.alloc(16).toString("base64")]) expect(() => new Encryption(key)).toThrow("Set DATA_KEY");
+  expect(new Encryption(`${DATA_KEY}\n`).decrypt(encryption.encrypt(Buffer.from("a"), 1), 1)).toEqual(Buffer.from("a"));
 });
 
 it("limits each caller for a minute, on all servers together, and keeps no address", async () => {
@@ -171,8 +229,8 @@ it("cleans up only for who knows the secret, and says so when the database is aw
   const settings = { PUBLIC_URL: "http://localhost", GITHUB_CLIENT_ID: "a", GITHUB_CLIENT_SECRET: "b", GITHUB_PRIVATE_KEY: PRIVATE_KEY, GITHUB_APP_SLUG: "c" };
   let isAway = true;
   const flaky: Query = (text, values) => (isAway ? Promise.reject(new Error("away")) : query(text, values));
-  const listen = createPostgresListener(settings, flaky, { cleanupSecret: "long secret" });
-  const open = createPostgresListener(settings, query);
+  const listen = createPostgresListener(settings, flaky, { dataKey: DATA_KEY, cleanupSecret: "long secret" });
+  const open = createPostgresListener(settings, query, { dataKey: DATA_KEY });
   const http = createServer((incoming, outgoing) => void (incoming.headers["x-open"] ? open : listen)(incoming, outgoing)).listen(0, "127.0.0.1");
   await new Promise((resolve) => http.once("listening", resolve));
   const status = async (headers: Record<string, string>) => (await fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/cleanup`, { headers })).status;

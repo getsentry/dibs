@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { openEmptyPostgres } from "./empty_postgres.ts";
 import { PRIVATE_KEY } from "./fake_github.ts";
-import { freePort } from "./harness.ts";
+import { DATA_KEY, freePort } from "./harness.ts";
 
 let database: Awaited<ReturnType<typeof openEmptyPostgres>>;
 beforeAll(async () => {
@@ -44,7 +44,7 @@ it("runs what it gives Vercel, on a Postgres database it connects to", async () 
   const socket = new PGLiteSocketServer({ db: database, port: databasePort, host: "127.0.0.1", maxConnections: 5 });
   await socket.start();
   const url = `http://localhost:${port}`;
-  const settings = { PUBLIC_URL: url, GITHUB_CLIENT_ID: "a", GITHUB_CLIENT_SECRET: "b", GITHUB_PRIVATE_KEY: PRIVATE_KEY, GITHUB_APP_SLUG: "c", CRON_SECRET: "long secret", DATABASE_URL: `postgres://postgres:postgres@127.0.0.1:${databasePort}/postgres` };
+  const settings = { PUBLIC_URL: url, GITHUB_CLIENT_ID: "a", GITHUB_CLIENT_SECRET: "b", GITHUB_PRIVATE_KEY: PRIVATE_KEY, GITHUB_APP_SLUG: "c", CRON_SECRET: "long secret", DATA_KEY, DATABASE_URL: `postgres://postgres:postgres@127.0.0.1:${databasePort}/postgres` };
   for (const [name, value] of Object.entries(settings)) vi.stubEnv(name, value);
   const { default: listen } = await import(resolve(`${OUT}/functions/index.func/index.mjs`));
   const http = createServer(listen).listen(port);
@@ -55,7 +55,7 @@ it("runs what it gives Vercel, on a Postgres database it connects to", async () 
     const app = { redirect_uris: ["http://127.0.0.1:3456/callback"], token_endpoint_auth_method: "none" };
     expect(await status("/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(app) })).toBe(201);
     expect(await status("/cleanup", { headers: { Authorization: "Bearer long secret" } })).toBe(204);
-    expect((await database.query("SELECT key FROM dibs_key_values WHERE key LIKE 'client:%'")).rows).toHaveLength(1);
+    expect((await database.query("SELECT key FROM dibs_encrypted_key_values WHERE key LIKE 'client:%'")).rows).toHaveLength(1);
   } finally {
     vi.unstubAllEnvs();
     http.closeAllConnections();

@@ -5,6 +5,7 @@ import type { Env, Settings } from "../../env.ts";
 import type { Limit } from "../../host.ts";
 import type { PublicFiles } from "../files.ts";
 import { createListener, type Listener } from "../listener.ts";
+import { Encryption } from "./encryption.ts";
 import { PostgresKeyValues } from "./key_values.ts";
 import { PostgresObjects } from "./objects.ts";
 import { createTables, type Query } from "./query.ts";
@@ -13,16 +14,18 @@ import { PostgresRateLimits } from "./rate_limits.ts";
 const CLEANUP_MS = 45_000;
 
 interface Options {
+  dataKey: string | undefined;
   cleanupSecret?: string | undefined;
   limits?: Record<Limit, number>;
   files?: PublicFiles;
 }
 
-export function createPostgresListener(settings: Settings, query: Query, { cleanupSecret, limits, files }: Options = {}): Listener["listen"] {
-  const keyValues = new PostgresKeyValues(query);
+export function createPostgresListener(settings: Settings, query: Query, { dataKey, cleanupSecret, limits, files }: Options): Listener["listen"] {
+  const encryption = new Encryption(dataKey);
+  const keyValues = new PostgresKeyValues(query, encryption);
   const rateLimits = new PostgresRateLimits(query, settings.GITHUB_CLIENT_SECRET, limits);
-  const accounts = new PostgresObjects<Account>(query, { name: "account", type: Account, create: (storage) => new Account(storage, envOf()) });
-  const boards = new PostgresObjects<Board>(query, { name: "board", type: Board, create: (storage) => new Board(storage, envOf()) });
+  const accounts = new PostgresObjects<Account>(query, encryption, { name: "account", type: Account, create: (storage) => new Account(storage, envOf()) });
+  const boards = new PostgresObjects<Board>(query, encryption, { name: "board", type: Board, create: (storage) => new Board(storage, envOf()) });
   const envOf = (): Env => ({
     ...settings,
     OAUTH_KV: keyValues as unknown as KVNamespace,
@@ -36,7 +39,7 @@ export function createPostgresListener(settings: Settings, query: Query, { clean
 
   return async (incoming, outgoing) => {
     try {
-      ready ??= createTables(query);
+      ready ??= createTables(query).then(() => keyValues.checkKey());
       await ready;
     } catch (error) {
       ready = undefined;
