@@ -226,7 +226,7 @@ it("starts from its one built file, serves its files, and stops when asked", asy
   await once(child.stdout, "data");
   const url = `http://localhost:${port}`;
   const [page, style, other] = await Promise.all([fetch(url), fetch(`${url}/board.css`), fetch(`${url}/_headers`)]);
-  expect(await page.text()).toContain("Sign in with GitHub");
+  expect(await page.text()).toContain("claude mcp add");
   expect([style.headers.get("Content-Type"), style.headers.get("X-Content-Type-Options")]).toEqual(["text/css; charset=utf-8", "nosniff"]);
   expect(other.status).toBe(404);
   expect((await fetch(`${url}/token`, { method: "POST", body: "a".repeat(1_100_000) }).catch(() => ({ status: 413 }))).status).toBe(413);

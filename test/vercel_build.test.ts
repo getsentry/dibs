@@ -50,7 +50,7 @@ it("runs what it gives Vercel, on a Postgres database it connects to", async () 
   const http = createServer(listen).listen(port);
   try {
     const status = async (path: string, init?: RequestInit) => (await fetch(url + path, init)).status;
-    expect(await (await fetch(url)).text()).toContain("Sign in with GitHub");
+    expect(await (await fetch(url)).text()).toContain("claude mcp add");
     expect(await Promise.all([status("/acme/rocket"), status("/.well-known/oauth-authorization-server"), status("/mcp", { method: "POST" }), status("/cleanup")])).toEqual([200, 200, 401, 401]);
     const app = { redirect_uris: ["http://127.0.0.1:3456/callback"], token_endpoint_auth_method: "none" };
     expect(await status("/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(app) })).toBe(201);
