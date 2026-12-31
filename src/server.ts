@@ -4,7 +4,7 @@ import type { Env, Person } from "./env.ts";
 import type { Limit } from "./host.ts";
 import { withKnownApps } from "./known_apps.ts";
 import { message } from "./pages.ts";
-import { authorize, board, boardData, comeBack, connect, deleteMessage, guests, home, homeData, join, leave, logo, messages, projects, removeApp, signOutPage, viewSignIn } from "./sign_in.ts";
+import { authorize, board, boardData, comeBack, connect, deleteMessage, guests, home, homeData, join, leave, logo, messages, projects, removeApp, search, signOutPage, viewSignIn } from "./sign_in.ts";
 import { networkOf, repositoryName } from "./text.ts";
 import { serveTools } from "./tools.ts";
 import { receiveWebhook } from "./webhook.ts";
@@ -52,11 +52,12 @@ const pages = (publicUrl: string) => ({
     if (pathname === "/sign-in" && request.method === "GET") return viewSignIn(request, env);
     if (pathname === "/apps" && request.method === "POST") return removeApp(request, env);
     if (pathname === "/leave" && request.method === "POST") return leave(request, env);
-    const [, name, part] = /^\/([^/]+\/[^/]+)(?:\/(board\.json|guests|join|delete|messages))?$/.exec(pathname) ?? [];
+    const [, name, part] = /^\/([^/]+\/[^/]+)(?:\/(board\.json|search\.json|guests|join|delete|messages))?$/.exec(pathname) ?? [];
     if (name && repositoryName(name) === name) {
       if (part === "guests") return guests(request, env, name);
       if (part === "delete") return request.method === "POST" ? deleteMessage(request, env, name) : Response.redirect(`${publicUrl}/${name}`, 303);
       if (part === "join") return request.method === "POST" ? join(request, env, name) : Response.redirect(`${publicUrl}/${name}`, 303);
+      if (part === "search.json") return request.method === "POST" ? search(request, env, name) : new Response(null, { status: 405, headers: { Allow: "POST" } });
       if (request.method === "GET" && part === "messages") return messages(request, env, name);
       if (request.method === "GET") return part ? boardData(request, env, name) : board(request, env, name);
     }
@@ -114,7 +115,7 @@ const knowingApps = (env: Env): Env => ({ ...env, OAUTH_KV: withKnownApps(env.OA
 
 const isForApps = (pathname: string) => pathname === "/mcp" || pathname.startsWith("/mcp/");
 const limitOf = (pathname: string): Limit =>
-  isForApps(pathname) ? "networks" : pathname === "/register" ? "registrations" : pathname === "/logo" || pathname.endsWith("/board.json") ? "viewers" : "strangers";
+  isForApps(pathname) ? "networks" : pathname === "/register" ? "registrations" : pathname === "/logo" || /\/(?:board|search)\.json$/.test(pathname) ? "viewers" : "strangers";
 
 function tooMany(limit: Limit): Response {
   console.warn("too_many_requests", limit);

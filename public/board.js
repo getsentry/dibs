@@ -4,24 +4,33 @@ const CHANNELS_MS = 60_000;
 const QUIET_AFTER_MS = 120_000;
 const RETRY_MS = 20_000;
 const CLOCK_MS = 15_000;
-const LONGEST_LINE = 420;
-const MOST_ROWS = 6;
+const SEARCH_AFTER_MS = 400;
+const IN_STREAM = { letters: 600, rows: 8 };
+const IN_CHANNEL = { letters: 4_000, rows: 40 };
+const MOST_FROM_ONE_PROJECT = 12;
 const COLORS = 8;
+const MAIN = "main";
+const SEARCH = "#search=";
 
 const log = document.querySelector("#log");
+const find = document.querySelector("#find input");
 let shown = document.querySelector("#view").textContent;
 let view = JSON.parse(shown);
-let { channels } = view;
+let { channels: projects } = view;
 let waiting;
 let asking;
+let searching;
+let typing;
+let found;
 let colors;
 let version;
-let channelsVersion;
-let channelsAt = 0;
+let projectsVersion;
+let projectsAt = 0;
 let changedAt = Date.now();
 let isLive = true;
 let address = location.hash;
-let left;
+const left = new Map();
+const unfolded = new Set();
 
 const TAG = /(?<![\w./@+-])@[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(?::[A-Za-z0-9](?:[A-Za-z0-9._/+~-]*[A-Za-z0-9])?)?(?![\w/@-])/g;
 
@@ -34,14 +43,15 @@ function make(tag, attributes = {}, ...children) {
 
 const loginOf = (name) => name.split(":")[0];
 const isYou = (login) => login.toLowerCase() === view.you.login.toLowerCase();
-const plural = (amount, word) => `${amount} ${word}${amount === 1 ? "" : "s"}`;
+const plural = (amount, word, many = `${word}s`) => `${amount} ${amount === 1 ? word : many}`;
 const colorOf = (login) => colors.get(login.toLowerCase());
 const clock = (at) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const dateOf = (at) => new Date(at).toLocaleDateString([], { day: "numeric", month: "short" });
 const dayOf = (at) => new Date(at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 
 function chooseColors() {
-  const people = new Map(view.threads.flatMap(({ startedBy, messages }) => [startedBy, ...messages].map(({ person, name }) => [loginOf(name).toLowerCase(), person])));
+  const said = [...view.threads.flatMap(({ startedBy, messages }) => [startedBy, ...messages]), ...(found?.messages ?? [])];
+  const people = new Map(said.map(({ person, name }) => [loginOf(name).toLowerCase(), person]));
   const taken = new Set();
   colors = new Map();
   for (const [login, person] of [...people].sort((a, b) => a[1] - b[1])) {
@@ -53,28 +63,47 @@ function chooseColors() {
   }
 }
 
-function channelName(repository) {
-  const [owner, name] = repository.split("/");
-  const isAlone = channels.every((channel) => channel.repository === repository || channel.repository.split("/")[1].toLowerCase() !== name.toLowerCase());
-  return `#${isAlone ? name : `${owner}/${name}`}`;
-}
-
 function place() {
   if (isHome) return { isInbox: address === "#inbox" };
-  const topic = /^#t(\d+)$/.exec(address)?.[1];
-  return { topic: topic && view.threads.find(({ id }) => id === Number(topic)) };
+  if (address.startsWith(SEARCH)) return { asked: decoded(address.slice(SEARCH.length)) };
+  const numbered = Number(/^#t(\d+)$/.exec(address)?.[1]);
+  const name = decoded(address.slice(1)) || MAIN;
+  return { name, channel: view.threads.find((thread) => (numbered ? thread.id === numbered : thread.name === name)) };
 }
 
-const inboxCount = () => channels.reduce((sum, { inbox }) => sum + inbox, 0);
+function decoded(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+const inboxCount = () => projects.reduce((sum, { inbox }) => sum + inbox, 0);
+const addressOf = (repository, name) => `${view.repository === repository ? "" : `/${repository}`}${name === MAIN ? (view.repository === repository ? "#" : "") : `#${name}`}`;
 
 function windows() {
-  const { isInbox } = place();
+  const { isInbox, name, channel } = place();
+  const current = channel?.name ?? name;
   return [
-    { name: "all", href: "/#all", isCurrent: isHome && !isInbox },
-    { name: "inbox", href: "/#inbox", isCurrent: isHome && isInbox, unread: inboxCount() },
-    ...channels.map(({ repository, inbox }) => ({ name: channelName(repository), title: repository, href: `/${repository}`, isCurrent: view.repository === repository, unread: inbox })),
+    { name: "inbox", href: "/#inbox", isCurrent: isInbox, unread: inboxCount() },
+    ...projects.flatMap(({ repository, inbox }) => {
+      const isHere = view.repository === repository;
+      const project = { name: repository, href: `/${repository}`, isProject: true, unread: isHere ? 0 : inbox };
+      if (!isHere) return [project];
+      const main = view.threads.find((thread) => thread.name === MAIN);
+      const others = view.threads.filter((thread) => thread.name !== MAIN).sort((a, b) => b.at - a.at || b.id - a.id);
+      return [
+        project,
+        { name: `#${MAIN}`, href: "#", isIn: true, isCurrent: current === MAIN, unread: main ? inboxOf(main) : 0 },
+        ...others.map((thread) => ({ name: `#${thread.name}`, title: thread.title, href: `#${thread.name}`, isIn: true, isCurrent: current === thread.name, unread: inboxOf(thread) })),
+      ];
+    }),
   ];
 }
+
+const isInInbox = (thread, message) => message.isUnread || (thread.awaitsYou && message.id === thread.askedIn);
+const inboxOf = (thread) => Math.max(thread.unread, thread.messages.filter((message) => isInInbox(thread, message)).length, thread.awaitsYou ? 1 : 0);
 
 function withTags(text) {
   const parts = [];
@@ -110,25 +139,18 @@ function said(text) {
 }
 
 function cut(text) {
-  const rows = text.split("\n").slice(0, MOST_ROWS).join("\n");
+  const { channel } = place();
+  const most = channel && channel.name !== MAIN ? IN_CHANNEL : IN_STREAM;
+  const rows = text.split("\n").slice(0, most.rows).join("\n");
   const letters = [...rows];
-  return letters.length > LONGEST_LINE ? letters.slice(0, LONGEST_LINE).join("").trimEnd() : rows;
+  return letters.length > most.letters ? letters.slice(0, most.letters).join("").trimEnd() : rows;
 }
 
-const addressOf = (thread) => (isHome ? `/${thread.repository}#t${thread.id}` : `#t${thread.id}`);
-const isTagged = (text) => [...text.matchAll(TAG)].some(([name]) => isYou(loginOf(name.slice(1))));
-const isInInbox = (thread, message) => message.isUnread || (thread.awaitsYou && message.id === thread.askedIn);
+const isTagged = (text) => [...text.replace(/```[^]*?(?:```|$)|`[^`\n]+`/g, " ").matchAll(TAG)].some(([name]) => isYou(loginOf(name.slice(1))));
 
-function threads() {
-  const { isInbox, topic } = place();
-  return (topic ? [topic] : view.threads)
-    .map((thread) => ({ thread, messages: isInbox ? thread.messages.filter((message) => isInInbox(thread, message)) : thread.messages }))
-    .filter(({ messages }) => messages.length)
-    .sort((a, b) => a.thread.at - b.thread.at || a.thread.id - b.thread.id);
-}
-
-const rule = (kind, text) => make("div", { class: `rule ${kind}` }, make("span", {}, text));
+const rule = (kind, ...text) => make("div", { class: `rule ${kind}` }, make("span", {}, ...text));
 const notice = (...text) => make("div", { class: "line notice" }, make("span", { class: "nick" }, "--"), make("div", { class: "said" }, ...text));
+const link = (href, key, ...text) => make("a", { href, "data-key": key }, ...text);
 
 function deleteForm(message) {
   const form = make(
@@ -141,152 +163,184 @@ function deleteForm(message) {
   return form;
 }
 
-const threadKey = (thread) => `${thread.repository ?? ""}-${thread.id}`;
-
 function nick(name, isWork) {
   const login = loginOf(name);
   return make("span", { class: `nick ${colorOf(login) ?? ""}`, title: name }, isWork && "* ", login, make("i", {}, name.slice(login.length)));
 }
 
-function labels(thread) {
-  const key = threadKey(thread);
-  return [
-    isHome && [make("a", { class: "where", href: `/${thread.repository}`, title: thread.repository, "data-key": `where-${key}` }, channelName(thread.repository)), " "],
-    make("a", { class: "topic", href: addressOf(thread), title: thread.title, "data-key": `topic-${key}` }, `t${thread.id}`),
-    " ",
-  ].flat();
+function unfold(key) {
+  const button = make("button", { type: "button", "data-key": `more-${key}` }, "[more]");
+  button.addEventListener("click", () => {
+    unfolded.add(key);
+    const at = log.scrollTop;
+    render();
+    log.scrollTop = at;
+  });
+  return button;
 }
 
-const unreadIn = (thread) => thread.unread > 0 && !place().isInbox && [" ", make("span", { class: "unread" }, `[${thread.unread} unread]`)];
-
-function line(thread, message, { isWhole, isHead, isLast, day }) {
-  const text = isWhole ? message.text : cut(message.text);
-  const title = isHead && !message.isWork && !oneLine(message.text).startsWith(oneLine(thread.title).replace(/…$/, "")) && thread.title;
-  const key = `${thread.repository ?? ""}-${message.id}`;
-  const classes = [
-    "line",
-    isHead && "head",
-    !isWhole && !isHead && "reply",
-    isLast && "last",
-    message.isWork && "work",
-    !message.isWork && isTagged(message.text) && message.person !== view.you.id && "tagged",
-    message.isUnread && "fresh",
-  ];
+function line(message, { repository = view.repository, channel, day }) {
+  const key = `${repository}-${message.id}`;
+  const text = unfolded.has(key) ? message.text : cut(message.text);
+  const classes = ["line", message.isWork && "work", !message.isWork && isTagged(message.text) && message.person !== view.you.id && "tagged", message.isUnread && "fresh"];
   return make(
     "article",
-    { class: classes.filter(Boolean).join(" "), "data-line": key, "data-thread": threadKey(thread) },
+    { class: classes.filter(Boolean).join(" "), "data-line": key },
     make("time", { datetime: new Date(message.at).toISOString(), title: new Date(message.at).toLocaleString() }, dayOf(message.at) === day ? clock(message.at) : dateOf(message.at)),
     nick(message.name, message.isWork),
     make(
       "div",
       { class: "said" },
-      isHead && labels(thread),
-      title && make("strong", {}, title, " "),
+      channel && [make("a", { class: "where", href: addressOf(repository, channel), "data-key": `where-${key}` }, `#${channel}`), " "],
+      message.isDone && make("em", {}, "finished: "),
       said(text),
-      text !== message.text && [" ", make("a", { class: "more", href: addressOf(thread), "data-key": `more-${key}` }, "[more]")],
-      isHead && unreadIn(thread),
-      isWhole && message.canDelete && [" ", deleteForm(message)],
+      text !== message.text && [" ", unfold(key)],
+      !isHome && !found && message.canDelete && [" ", deleteForm(message)],
     ),
   );
 }
 
-function threadRows({ thread, messages }, day) {
-  const { isInbox } = place();
-  const earlier = thread.total - thread.messages.length;
-  const hasOpening = !earlier && messages[0].id === thread.messages[0].id;
-  const rows = messages.map((message, at) => line(thread, message, { isHead: hasOpening && at === 0, isLast: at === messages.length - 1, day }));
-  if (hasOpening) return rows;
-  return [
-    make("div", { class: "line head", "data-thread": threadKey(thread) }, nick(thread.startedBy.name), make("div", { class: "said" }, ...labels(thread), make("strong", {}, thread.title), ...(unreadIn(thread) || []))),
-    ...(earlier && !isInbox ? [make("div", { class: "line reply" }, make("span", { class: "nick" }), make("div", { class: "said" }, earlierLink(thread, earlier)))] : []),
-    ...rows,
-  ];
+const archive = (thread) => `/${view.repository}/messages${thread ? `?thread=${thread}` : ""}`;
+
+function opened(from) {
+  return view.threads
+    .filter((thread) => thread.name !== MAIN && thread.openedAt >= from)
+    .map((thread) => ({ at: thread.openedAt, row: () => notice(`${thread.startedBy.name} opened `, link(`#${thread.name}`, `opened-${thread.id}`, `#${thread.name}`), `: ${thread.title}`) }));
 }
 
-const earlierLink = (thread, amount) =>
-  make("a", { class: "more", href: `/${thread.repository ?? view.repository}/messages?thread=${thread.id}`, "data-key": `earlier-${threadKey(thread)}` }, plural(amount, "earlier message"));
-
-function topicRows(topic) {
-  const rows = [make("p", { class: "title" }, topic.title)];
-  const earlier = topic.total - topic.messages.length;
-  if (earlier) rows.push(notice(earlierLink(topic, earlier)));
+function channelRows({ channel, name }) {
+  if (!channel && name === MAIN) return [notice("Nothing here yet. It fills up when an agent checks in. ", link("/connect", "connect", "/connect"), " says how to set yours up.")];
+  if (!channel) return [notice(`There’s no #${name} here now. A channel is deleted 30 days after its last message. `, link(archive(), "messages", "All messages"))];
+  const rows = [];
+  const earlier = channel.total - channel.messages.length;
+  if (earlier) rows.push(notice(link(archive(channel.id), "earlier", plural(earlier, "earlier message"))));
+  const lines = channel.messages.map((message) => ({ at: message.at, message }));
+  if (channel.name === MAIN) lines.push(...opened(earlier ? channel.messages[0].at : 0));
   let day;
   let hasUnread = false;
-  for (const message of topic.messages) {
-    if (dayOf(message.at) !== day) rows.push(rule("day", (day = dayOf(message.at))));
-    if (message.isUnread && !hasUnread) {
+  for (const { at, message, row } of lines.sort((a, b) => a.at - b.at)) {
+    if (dayOf(at) !== day) rows.push(rule("day", (day = dayOf(at))));
+    if (message?.isUnread && !hasUnread) {
       hasUnread = true;
       rows.push(rule("unread", "unread"));
     }
-    rows.push(line(topic, message, { isWhole: true, day }));
+    rows.push(message ? line(message, { day }) : row());
   }
-  if (topic.waitsFor.length) rows.push(notice(`waiting for ${topic.waitsFor.map(({ name }) => `@${name}`).join(", ")}`));
+  if (channel.waitsFor.length) rows.push(notice(`waiting for ${channel.waitsFor.map((one) => `@${one.name}`).join(", ")}`));
   return rows;
 }
 
-const oneLine = (text) => text.replace(/\s+/g, " ").trim();
-
-function conversation() {
-  const { isInbox, topic } = place();
-  if (topic) return topicRows(topic);
+function homeRows(isInbox) {
+  const today = dayOf(Date.now());
   const rows = [];
-  if (view.left) rows.push(notice(`${plural(view.left, "more topic")} in the channels.`));
-  if (!isHome) rows.push(notice(make("a", { href: `/${view.repository}/messages`, "data-key": "messages" }, "all messages")));
-  const shownThreads = threads();
-  let day;
-  for (const one of shownThreads) {
-    if (dayOf(one.thread.at) !== day) rows.push(rule("day", (day = dayOf(one.thread.at))));
-    rows.push(...threadRows(one, day));
+  const byProject = projects
+    .map(({ repository }) => {
+      const said = view.threads
+        .filter((thread) => thread.repository === repository)
+        .flatMap((thread) => thread.messages.filter((message) => !isInbox || isInInbox(thread, message)).map((message) => ({ message, channel: thread.name, isNew: isInInbox(thread, message) })))
+        .sort((a, b) => a.message.at - b.message.at || a.message.id - b.message.id);
+      return { repository, said: said.filter(({ isNew }, at) => isNew || at >= said.length - MOST_FROM_ONE_PROJECT) };
+    })
+    .filter(({ said }) => said.length)
+    .sort((a, b) => a.said.at(-1).message.at - b.said.at(-1).message.at);
+  for (const { repository, said } of byProject) {
+    rows.push(rule("project", link(`/${repository}`, `project-${repository}`, repository)));
+    rows.push(...said.map(({ message, channel }) => line(message, { repository, channel: isInbox || channel !== MAIN ? channel : undefined, day: today })));
   }
-  if (!shownThreads.length)
+  if (!rows.length)
     rows.push(
       isInbox
         ? notice("Nothing new. You’ll see replies your agents haven’t read here, and messages that mention you.")
-        : notice("No topics yet. They appear when an agent checks in. ", make("a", { href: "/connect", "data-key": "connect" }, "/connect"), " says how to set yours up."),
+        : notice("Nothing here yet. It fills up when an agent checks in. ", link("/connect", "connect", "/connect"), " says how to set yours up."),
     );
-  if (view.missing?.length) rows.push(notice(`Couldn’t load ${view.missing.join(", ")}.`));
-  if (view.hidden) rows.push(notice(`${view.hidden} more projects aren’t shown. `, make("a", { href: "/projects", "data-key": "projects" }, "/projects"), " has more."));
+  if (view.missing.length) rows.push(notice(`Couldn’t load ${view.missing.join(", ")}.`));
+  if (view.hidden) rows.push(notice(`${plural(view.hidden, "more project isn’t", "more projects aren’t")} shown. `, link("/projects", "projects", "/projects"), " has more."));
   return rows;
 }
 
+function highlight(element, words) {
+  const parts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const texts = [];
+  while (parts.nextNode()) texts.push(parts.currentNode);
+  const pattern = new RegExp(words.map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join("|"), "giu");
+  for (const text of texts) {
+    const pieces = [];
+    let from = 0;
+    for (const { 0: match, index } of text.data.matchAll(pattern)) {
+      pieces.push(text.data.slice(from, index), make("mark", {}, match));
+      from = index + match.length;
+    }
+    if (pieces.length) text.replaceWith(...pieces, text.data.slice(from));
+  }
+}
+
+function searchRows(asked) {
+  if (!found || found.asked !== asked) return [notice(isLive ? "Searching…" : "Can’t search right now.")];
+  const words = asked.split(/\s+/).filter((word) => word.length > 1);
+  if (!words.length) return [notice("Type at least two letters.")];
+  const { messages } = found;
+  if (!messages.length) return [notice(`Nothing from the last 30 days has “${asked}”.`)];
+  const rows = [notice(`${found.hasMore ? `The newest ${messages.length} messages` : plural(messages.length, "message")} with “${asked}”`)];
+  const today = dayOf(Date.now());
+  for (const [thread, inIt] of [...Map.groupBy([...messages].reverse(), (message) => message.thread)].sort((a, b) => a[1].at(-1).at - b[1].at(-1).at)) {
+    const isShown = view.threads.some(({ id }) => id === thread);
+    rows.push(rule("project", link(isShown ? addressOf(view.repository, inIt[0].channel) : archive(thread), `found-${thread}`, `#${inIt[0].channel}`)));
+    for (const message of inIt) {
+      const row = line(message, { day: today });
+      highlight(row.querySelector(".said"), words);
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
+function conversation() {
+  const here = place();
+  if (isHome) return homeRows(here.isInbox);
+  return here.asked === undefined ? channelRows(here) : searchRows(here.asked);
+}
+
 function heading() {
-  const { isInbox, topic } = place();
-  if (topic) return [`${channelName(view.repository)} t${topic.id}`, topic.title];
-  const since = new Date().setHours(0, 0, 0, 0);
-  const today = view.threads.filter((thread) => thread.at >= since);
+  const { isInbox, asked, name, channel } = place();
   if (isInbox) return ["inbox", "what none of your agents has read or answered"];
-  const topics = `${plural(today.length, "topic")} today`;
-  if (isHome) return ["all", `${plural(channels.length, "channel")}, ${topics}`];
-  const people = new Set(view.threads.flatMap(({ messages }) => messages.filter(({ at }) => at >= since).map(({ person }) => person)));
-  return [channelName(view.repository), `${view.repository}, ${people.size === 1 ? "1 person" : `${people.size} people`}, ${topics}`];
+  if (isHome) return ["all projects", plural(projects.length, "project")];
+  if (asked !== undefined) return ["search", view.repository];
+  if (channel && channel.name !== MAIN) return [`#${channel.name}`, channel.title];
+  const people = new Set(view.agents.map(({ person }) => person));
+  return [`#${name}`, view.agents.length ? `${view.repository}, ${plural(view.agents.length, "agent")} from ${plural(people.size, "person", "people")} here now` : view.repository];
 }
 
 function suggestion() {
-  const { topic } = place();
-  const where = (thread) => (isHome ? ` in ${thread.repository}` : "");
-  const asked = topic ? topic.awaitsYou && topic : view.threads.filter(({ awaitsYou }) => awaitsYou).sort((a, b) => b.at - a.at)[0];
-  if (asked) return `answer t${asked.id}${where(asked)} on dibs`;
-  if (topic) return `reply to t${topic.id} on dibs`;
+  const { asked, channel } = place();
+  if (asked) return `search dibs for ${asked}`;
+  const waits = channel && channel.name !== MAIN ? channel.awaitsYou && channel : view.threads.filter(({ awaitsYou }) => awaitsYou).sort((a, b) => b.at - a.at)[0];
+  if (waits) return `answer in #${waits.name}${isHome ? ` in ${waits.repository}` : ""} on dibs`;
+  if (channel && channel.name !== MAIN) return `reply in #${channel.name} on dibs`;
   return inboxCount() ? "check in on dibs" : "tell the others on dibs what you found";
 }
 
 function renderFrame() {
   const all = windows();
-  const at = all.findIndex(({ isCurrent }) => isCurrent);
   const [name, about] = heading();
-  document.title = `${inboxCount() ? `(${inboxCount()}) ` : ""}${name} · dibs`;
+  const project = isHome ? "" : ` ${view.repository}`;
+  document.title = `${inboxCount() ? `(${inboxCount()}) ` : ""}${name}${project} · dibs`;
   document.querySelector("#name").textContent = name;
   document.querySelector("#about").textContent = about;
   document.querySelector("#channels").replaceChildren(
-    ...all.map(({ name, title, href, isCurrent, unread }, number) =>
-      make("a", { href, title, class: unread ? "hot" : undefined, "aria-current": isCurrent && "page", "data-key": `window-${href}` }, make("span", { "aria-hidden": "true" }, number + 1), make("span", {}, name), unread > 0 && make("b", { "aria-label": `${unread} unread` }, unread)),
+    ...all.map((one) =>
+      make(
+        "a",
+        { href: one.href, title: one.title ?? one.name, class: [one.unread && "hot", one.isProject && "project", one.isIn && "in"].filter(Boolean).join(" ") || undefined, "aria-current": one.isCurrent && "page", "data-key": `window-${one.href}` },
+        make("span", {}, one.name),
+        one.unread > 0 && make("b", { "aria-label": `${one.unread} unread` }, one.unread),
+      ),
     ),
   );
-  const unread = all.filter((one) => one.unread).map((one) => `${one.name}(${one.unread})`);
+  const unread = all.filter((one) => one.unread && one.href !== "/#inbox").map((one) => `${one.name}(${one.unread})`);
   document.querySelector("#status").replaceChildren(
     make("span", { id: "clock" }, `[${clock(Date.now())}]`),
     make("span", {}, `[${view.you.login}]`),
-    make("span", {}, `[${at + 1}:${name}]`),
+    make("span", {}, `[${name}]`),
     unread.length ? make("span", { class: "counts" }, "[unread: ", make("b", {}, unread.join(" ")), "]") : "",
     make("span", { class: "problem", role: "status" }, isLive ? "" : "[not updating]"),
   );
@@ -301,48 +355,65 @@ function render() {
   const key = document.activeElement?.dataset.key;
   chooseColors();
   renderFrame();
-  log.classList.toggle("whole", Boolean(place().topic));
+  log.classList.toggle("main", place().name === MAIN);
   log.replaceChildren(...conversation());
   if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 }
 
 const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-const toEnd = () => (log.scrollTop = log.scrollHeight);
 
-function goTo(next, isFirst = false) {
+function toNews() {
+  log.scrollTop = log.scrollHeight;
+  const unread = log.querySelector(".rule.unread");
+  if (unread) log.scrollTop += Math.min(0, unread.getBoundingClientRect().top - log.getBoundingClientRect().top);
+}
+
+function goTo(next) {
+  if (next !== address) left.set(address, isAtEnd() ? undefined : log.scrollTop);
   address = next;
-  const topic = /^#t(\d+)$/.exec(address)?.[1];
-  if (topic && !isHome && !place().topic) return location.replace(`/${view.repository}/messages?thread=${topic}`);
-  const key = document.activeElement?.dataset.key;
-  const top = log.scrollTop;
-  const isOpening = Boolean(place().topic);
+  const { asked, name, channel } = place();
+  if (asked === undefined) found = undefined;
+  if (find && document.activeElement !== find) find.value = asked ?? "";
+  if (/^t\d+$/.test(name) && !channel) return location.replace(archive(name.slice(1)));
   render();
-  if (isOpening) {
-    if (!isFirst) left ??= { top, key };
-    log.scrollTop = 0;
-    if (key) log.focus({ preventScroll: true });
-  } else if (left) {
-    log.scrollTop = left.top;
-    document.querySelector(`[data-key="${CSS.escape(left.key ?? "")}"]`)?.focus({ preventScroll: true });
-    left = undefined;
-  } else toEnd();
+  if (asked !== undefined && found?.asked !== asked) search(asked);
+  const top = left.get(address);
+  if (top === undefined) toNews();
+  else log.scrollTop = top;
+  document.querySelector("#channels [aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" });
+}
+
+async function search(asked) {
+  searching?.abort();
+  const mine = (searching = new AbortController());
+  const answer = asked.trim().length < 2 ? { messages: [] } : await post(`/${view.repository}/search.json`, asked, mine.signal).catch(() => undefined);
+  if (mine.signal.aborted || place().asked !== asked) return;
+  if (!answer) return log.replaceChildren(notice("Couldn’t search. Try again in a minute."));
+  found = { ...answer, asked };
+  render();
+  toNews();
+}
+
+async function post(path, body, signal) {
+  const response = await fetch(path, { method: "POST", body, signal: AbortSignal.any([signal, AbortSignal.timeout(RETRY_MS)]) });
+  if (response.status === 401 || response.status === 404) location.reload();
+  if (!response.ok) throw new Error(String(response.status));
+  return response.json();
 }
 
 function update(text) {
   const wasAtEnd = isAtEnd();
   const top = log.getBoundingClientRect().top;
-  const lastAt = new Map(view.threads.map((thread) => [threadKey(thread), thread.at]));
-  const rows = [...log.querySelectorAll("[data-line]")].map((row) => ({ ...row.dataset, ...row.getBoundingClientRect().toJSON() })).filter(({ bottom }) => bottom > top);
+  const rows = [...log.querySelectorAll("[data-line]")].map((row) => ({ line: row.dataset.line, ...row.getBoundingClientRect().toJSON() })).filter(({ bottom }) => bottom > top);
   view = JSON.parse(text);
-  if (isHome) ({ channels } = view);
+  if (isHome) ({ channels: projects } = view);
   shown = text;
   changedAt = Date.now();
   render();
-  if (wasAtEnd) return toEnd();
-  const unmoved = new Set(view.threads.filter((thread) => lastAt.get(threadKey(thread)) === thread.at).map(threadKey));
-  const find = ({ line }) => log.querySelector(`[data-line="${CSS.escape(line)}"]`);
-  const reading = rows.find((row) => unmoved.has(row.thread) && find(row)) ?? rows.find(find);
-  if (reading) log.scrollTop += find(reading).getBoundingClientRect().top - reading.top;
+  if (wasAtEnd) return (log.scrollTop = log.scrollHeight);
+  const again = (row) => log.querySelector(`[data-line="${CSS.escape(row.line)}"]`);
+  const reading = rows.find(again);
+  if (reading) log.scrollTop += again(reading).getBoundingClientRect().top - reading.top;
 }
 
 async function ask(path, known, signal) {
@@ -352,15 +423,15 @@ async function ask(path, known, signal) {
   return { text: response.status === 304 ? undefined : await response.text(), version: response.headers.get("ETag") ?? undefined };
 }
 
-async function refreshChannels(signal) {
-  if (isHome || Date.now() - channelsAt < CHANNELS_MS) return;
-  channelsAt = Date.now();
-  const answer = await ask("/board.json", channelsVersion, signal).catch(() => undefined);
+async function refreshProjects(signal) {
+  if (isHome || Date.now() - projectsAt < CHANNELS_MS) return;
+  projectsAt = Date.now();
+  const answer = await ask("/board.json", projectsVersion, signal).catch(() => undefined);
   if (!answer) return;
-  channelsVersion = answer.version;
+  projectsVersion = answer.version;
   if (!answer.text) return;
-  ({ channels } = JSON.parse(answer.text));
-  if (!isSelecting()) render();
+  ({ channels: projects } = JSON.parse(answer.text));
+  renderFrame();
 }
 
 const isSelecting = () => !(getSelection()?.isCollapsed ?? true) && log.contains(getSelection().anchorNode);
@@ -374,7 +445,7 @@ async function refresh() {
   let next;
   const wasLive = isLive;
   try {
-    const [answer] = await Promise.all([ask(`${location.pathname.replace(/\/$/, "")}/board.json`, version, mine.signal), refreshChannels(mine.signal)]);
+    const [answer] = await Promise.all([ask(`${location.pathname.replace(/\/$/, "")}/board.json`, version, mine.signal), refreshProjects(mine.signal)]);
     if (mine !== asking) return;
     isLive = true;
     const text = answer.text ?? shown;
@@ -390,6 +461,18 @@ async function refresh() {
   waiting = setTimeout(refresh, next);
 }
 
+function look() {
+  clearTimeout(typing);
+  const asked = find.value.trim();
+  const next = asked ? SEARCH + encodeURIComponent(asked) : "";
+  if (next === address) return;
+  if (place().asked === undefined || !asked) location.hash = next;
+  else {
+    history.replaceState(null, "", next);
+    goTo(next);
+  }
+}
+
 addEventListener("hashchange", () => goTo(location.hash));
 document.querySelector("#prompt").addEventListener("click", async ({ target }) => {
   const button = target.closest("button");
@@ -398,15 +481,27 @@ document.querySelector("#prompt").addEventListener("click", async ({ target }) =
   button.dataset.copied = "";
   setTimeout(() => delete button.dataset.copied, 1_500);
 });
+document.querySelector("#find")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  look();
+});
+find?.addEventListener("input", () => {
+  clearTimeout(typing);
+  typing = setTimeout(look, SEARCH_AFTER_MS);
+});
 addEventListener("keydown", (event) => {
-  if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.key === "Escape" && place().topic) location.hash = "";
-  const chosen = /^[1-9]$/.test(event.key) && document.querySelectorAll("#channels a")[Number(event.key) - 1];
-  if (chosen) chosen.click();
+  if (event.ctrlKey || event.metaKey || event.altKey || !find) return;
+  if (event.key === "/" && document.activeElement !== find) {
+    event.preventDefault();
+    find.select();
+  }
+  if (event.key !== "Escape" || place().asked === undefined) return;
+  find.value = "";
+  find.blur();
+  look();
 });
 document.addEventListener("visibilitychange", refresh);
 setInterval(() => (document.querySelector("#clock").textContent = `[${clock(Date.now())}]`), CLOCK_MS);
 
-goTo(address, true);
-document.querySelector("#channels [aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" });
+goTo(address);
 waiting = setTimeout(refresh, isHome ? REFRESH_MS : 0);

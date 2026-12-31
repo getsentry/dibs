@@ -110,20 +110,33 @@ it("still delivers what was said before there were topics", async () => {
   ]);
 });
 
-it("makes topics of what agents already did, once", async () => {
+it("moves what agents did from topics of their own to #main, once, and names the rest", async () => {
   const database = new MemoryDatabase();
   boardIn(database);
   const now = Date.now();
-  for (const [id, branch, doing, hours] of [[1, "tanks", "Bigger tanks", 1], [2, "old", "Long gone", 30], [3, "silent", "", 1]] as const)
-    database.exec("INSERT INTO agents (id, person, login, branch, name, doing, called_at, arrived_after) VALUES (?, 1, 'ada', ?, ?, ?, ?, 0)", id, branch, `ada:${branch}`, doing, now - hours * 3_600_000);
-  database.exec("ALTER TABLE threads DROP COLUMN work_of");
-  database.exec("ALTER TABLE messages DROP COLUMN is_work");
+  for (const table of ["threads", "members"]) database.exec(`DELETE FROM ${table}`);
+  database.exec("DROP INDEX thread_names");
+  database.exec("ALTER TABLE threads DROP COLUMN name");
+  for (const [id, branch, name] of [[1, "42c8656", "ada:42c8656"], [2, "x/fuel-pump", "ada:x/fuel-pump"]] as const)
+    database.exec("INSERT INTO agents (id, person, login, branch, name, doing, called_at, arrived_after) VALUES (?, 1, 'ada', ?, ?, 'Bigger tanks', ?, 0)", id, branch, name, now);
+  for (const [id, title, isWork] of [[1, "Bigger tanks", 1], [2, "Who takes the pump?", 0], [3, "Who takes the pump?", 0], [4, "", 0]] as const) {
+    database.exec("INSERT INTO threads (id, title, last_at, work_of) VALUES (?, ?, ?, ?)", id, title, now, isWork);
+    database.exec("INSERT INTO messages (thread, agent, person, name, text, at, is_work) VALUES (?, ?, 1, ?, 'Paint, please', ?, ?)", id, isWork ? 1 : 2, isWork ? "ada:42c8656" : "ada:x/fuel-pump", now, isWork);
+    database.exec("INSERT INTO members (thread, agent, seen, follows) VALUES (?, 1, 0, 1)", id);
+  }
   boardIn(database);
   boardIn(database);
-  expect(database.exec("SELECT threads.title, threads.work_of, messages.text, messages.agent, messages.is_work, messages.at FROM threads JOIN messages ON messages.thread = threads.id").toArray()).toEqual([
-    { title: "Bigger tanks", work_of: 1, text: "Bigger tanks", agent: 1, is_work: 1, at: now - 3_600_000 },
+  expect(database.exec("SELECT threads.name, messages.name AS said_by FROM threads JOIN messages ON messages.thread = threads.id ORDER BY messages.id").toArray()).toEqual([
+    { name: "main", said_by: "ada:tanks" },
+    { name: "who-takes-the-pump", said_by: "ada:fuel-pump" },
+    { name: "who-takes-the-pump-2", said_by: "ada:fuel-pump" },
+    { name: "paint-please", said_by: "ada:fuel-pump" },
   ]);
-  expect(database.exec("SELECT agent, follows FROM members").toArray()).toEqual([{ agent: 1, follows: 1 }]);
+  expect(database.exec("SELECT thread FROM members ORDER BY thread").toArray()).toEqual([{ thread: 2 }, { thread: 3 }, { thread: 4 }]);
+  const byTheVersionBefore = database.exec<{ id: number }>("INSERT INTO threads (title, last_at, work_of) VALUES ('Tanks', ?, 1) RETURNING id", now).one().id;
+  database.exec("INSERT INTO messages (thread, agent, person, name, text, at, is_work) VALUES (?, 1, 1, 'ada:tanks', 'Tanks', ?, 1)", byTheVersionBefore, now);
+  boardIn(database);
+  expect(database.exec("SELECT threads.name FROM threads JOIN messages ON messages.thread = threads.id WHERE messages.text = 'Tanks'").toArray()).toEqual([{ name: "main" }]);
 });
 
 it("keeps a topic's title when its first message has to make room", async () => {

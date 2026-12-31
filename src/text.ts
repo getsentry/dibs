@@ -36,13 +36,6 @@ export function ago(at: number, now: number): string {
   return `${Math.floor(hours / 24)} days ago`;
 }
 
-export const LONGEST_BRANCH = 60;
-
-export function shortBranch(branch: string): string {
-  const last = branch.split("/").at(-1) ?? branch;
-  return /^([0-9a-f]{7,40})(?:-|$)/.exec(last)?.[1] ?? branch.slice(0, LONGEST_BRANCH);
-}
-
 export function networkOf(address: string): string {
   const [, mapped] = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address) ?? [];
   if (mapped || !address.includes(":")) return mapped ?? address;

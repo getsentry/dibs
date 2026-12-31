@@ -13,8 +13,8 @@ it("keeps out the accounts and repositories that whoever runs it blocked", async
   const mallory = board.github.account(66, "mallory", true);
   board.github.add(43, "acme/spam");
   const { call } = await signedIn(board, ada);
-  expect((await call("look")).isError).toBe(false);
-  expect((await call("look", { repository: "acme/spam" })).text).toContain("isn't on dibs");
+  expect((await call("read_channel")).isError).toBe(false);
+  expect((await call("read_channel", { repository: "acme/spam" })).text).toContain("isn't on dibs");
   const browser = new Browser(board, mallory);
   const back = await browser.request(browser.approveAtGitHub(await browser.request(`${board.url}/sign-in`)));
   expect(back.status).toBe(403);

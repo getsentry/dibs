@@ -30,13 +30,13 @@ it("keeps projects apart, with one sign-in for all of them", async () => {
   const agent = await signedIn(board, ada);
   const other = await signedIn(board, bob);
   await agent.call("check_in", { repository: "acme/rocket", branch: "main", doing: "Rocket work" });
-  await agent.call("say", { repository: "acme/rocket", branch: "main", text: "Rocket talk" });
+  await agent.call("post_message", { repository: "acme/rocket", branch: "main", text: "Rocket talk" });
   await agent.call("check_in", { repository: "acme/comet", branch: "main", doing: "Comet work" });
-  const comet = (await other.call("look", { repository: "acme/comet" })).text;
+  const comet = (await other.call("read_channel", { repository: "acme/comet" })).text;
   expect(comet).toContain("Comet work");
   expect(comet).not.toContain("Rocket");
-  expect((await other.call("look", { repository: "acme/rocket" })).isError).toBe(true);
-  expect((await other.call("look", { repository: "acme/rocket", about: "t1" })).text).not.toContain("Rocket talk");
+  expect((await other.call("read_channel", { repository: "acme/rocket" })).isError).toBe(true);
+  expect((await other.call("search", { repository: "acme/rocket", query: "t1" })).text).not.toContain("Rocket talk");
 });
 
 it("shows each person their own projects", async () => {
@@ -103,7 +103,7 @@ it("tells nobody else that a private repository exists", async () => {
   const { read } = await opened(ada);
   expect(await read("/bob/diary")).toBe((await read("/bob/nothing")).replaceAll("nothing", "diary"));
   const { call } = await signedIn(board, ada);
-  expect(await call("look", { repository: "bob/diary" })).toEqual(await call("look", { repository: "bob/nothing" }));
+  expect(await call("read_channel", { repository: "bob/diary" })).toEqual(await call("read_channel", { repository: "bob/nothing" }));
 });
 
 it("works for a private repository, and says what it can't see", async () => {
@@ -116,10 +116,10 @@ it("works for a private repository, and says what it can't see", async () => {
 it("understands how Git writes a repository, and refuses anything else", async () => {
   const { call } = await signedIn(board, ada);
   for (const repository of ["acme/rocket", "ACME/Rocket", "https://github.com/acme/rocket", "https://github.com/acme/rocket.git", "git@github.com:acme/rocket.git", "ssh://git@github.com/acme/rocket"])
-    expect((await call("look", { repository })).isError).toBe(false);
+    expect((await call("read_channel", { repository })).isError).toBe(false);
   const before = board.github.requests.length;
   for (const repository of ["rocket", "../user", "acme/..", "acme/rocket/pulls", "acme/rocket?x", "https://gitlab.com/acme/rocket", "acme/%2e%2e"])
-    expect((await call("look", { repository })).text).toContain("has to be the owner and name");
+    expect((await call("read_channel", { repository })).text).toContain("has to be the owner and name");
   expect(board.github.requests.length).toBe(before);
 });
 
@@ -133,13 +133,13 @@ it("lets a guest into one project once they join, and not the inviter's others",
   const guest = board.github.account(++next, `guest-${next}`, false);
   const { call } = await signedIn(board, guest);
   await (await opened(ada)).browser.post("/acme/comet/guests", { add: guest.login });
-  const early = await call("say", { repository: "acme/comet", branch: "main", text: "Meant for someone else" });
+  const early = await call("post_message", { repository: "acme/comet", branch: "main", text: "Meant for someone else" });
   expect(early.isError).toBe(true);
   expect(early.text).toContain("didn't accept yet");
   expect(await board.sqlOf("Board", 43, "SELECT * FROM messages WHERE person = ?", guest.id)).toEqual([]);
   expect(await new Browser(board, guest).join("acme/comet")).toContain(`${ada.login} invited you to acme/comet`);
-  expect((await call("look", { repository: "acme/comet" })).isError).toBe(false);
-  expect((await call("look", { repository: "acme/rocket" })).isError).toBe(true);
+  expect((await call("read_channel", { repository: "acme/comet" })).isError).toBe(false);
+  expect((await call("read_channel", { repository: "acme/rocket" })).isError).toBe(true);
 });
 
 it("joins nobody who wasn't invited, or from another site", async () => {
@@ -155,11 +155,11 @@ it("joins nobody who wasn't invited, or from another site", async () => {
 it("looks up only so many new names for one person", async () => {
   board.useOneServer();
   const { call } = await signedIn(board, ada);
-  await call("look", { repository: "acme/rocket" });
+  await call("read_channel", { repository: "acme/rocket" });
   const before = board.github.requests.length;
-  await Promise.all(Array.from({ length: 60 }, (_, at) => call("look", { repository: `made/up-${at}` })));
+  await Promise.all(Array.from({ length: 60 }, (_, at) => call("read_channel", { repository: `made/up-${at}` })));
   expect(board.github.requests.length - before).toBeLessThanOrEqual(20);
-  expect((await call("look", { repository: "acme/rocket" })).isError).toBe(false);
+  expect((await call("read_channel", { repository: "acme/rocket" })).isError).toBe(false);
 });
 
 it("answers a stranger alike however often they ask, and checks them once", async () => {
@@ -170,7 +170,7 @@ it("answers a stranger alike however often they ask, and checks them once", asyn
   expect(await statuses("/bob/diary")).toEqual(new Set([404]));
   expect(board.github.requests.filter((request) => request.includes("/collaborators/")).length - before).toBeLessThanOrEqual(1);
   expect(await statuses("/bob/nothing")).toEqual(new Set([404]));
-  expect((await (await signedIn(board, bob)).call("look", { repository: "bob/diary" })).isError).toBe(false);
+  expect((await (await signedIn(board, bob)).call("read_channel", { repository: "bob/diary" })).isError).toBe(false);
 });
 
 it("keeps the list when GitHub refuses or half answers", async () => {
@@ -235,18 +235,18 @@ it("counts a stranger's lookups alike, whether a project is here or not", async 
 it("looks at all of a person's projects at once, and says where they're asked for", async () => {
   const [bobs, adas] = [await signedIn(board, bob), await signedIn(board, ada)];
   await adas.call("check_in", { repository: "acme/comet", branch: "tanks", doing: "Bigger tanks" });
-  await adas.call("say", { repository: "acme/comet", branch: "tanks", title: "Pump", text: `@${bob.login} which pump?` });
+  await adas.call("post_message", { repository: "acme/comet", branch: "tanks", channel: "pump", about: "Pump", text: `@${bob.login} which pump?` });
   await bobs.call("check_in", { repository: "bob/diary", branch: "main", doing: "Writing" });
-  await bobs.call("look", { repository: "acme/comet" });
+  await bobs.call("read_channel", { repository: "acme/comet" });
   const here = (await bobs.call("check_in", { repository: "bob/diary", branch: "main" })).text;
-  expect(here).toMatch(/other projects[^]*acme\/comet: [^\n]+ working there, 1 topic waits for your person/);
+  expect(here).toMatch(/other projects[^]*acme\/comet: [^\n]+ working there, 1 channel waits for your person/);
   expect(here).not.toContain("Bigger tanks");
-  const all = (await bobs.call("look", { repository: undefined })).text;
+  const all = (await bobs.call("read_channel", { repository: undefined })).text;
   expect(all).toMatch(/acme\/comet\n[^]*Bigger tanks/);
-  expect(all).toMatch(/"Pump" by \S+:tanks[^]*waits for you/);
+  expect(all).toMatch(/#pump "Pump" 1 message, waits for you/);
   expect(all).toMatch(/bob\/diary\n[^]*Writing/);
-  expect((await bobs.call("look", { repository: undefined, about: "pump" })).text).toContain("which pump?");
-  expect((await adas.call("look", { repository: undefined })).text).not.toContain("diary");
+  expect((await bobs.call("search", { repository: undefined, query: "pump" })).text).toContain("which pump?");
+  expect((await adas.call("read_channel", { repository: undefined })).text).not.toContain("diary");
 });
 
 it("says which projects it couldn't check, instead of that there's nothing", async () => {
@@ -254,10 +254,10 @@ it("says which projects it couldn't check, instead of that there's nothing", asy
   await call("check_in", { repository: "acme/rocket", branch: "tanks", doing: "Bigger tanks" });
   await board.recheckNow();
   board.github.isDown = true;
-  const all = await call("look", { repository: undefined, about: "tanks" });
+  const all = await call("search", { repository: undefined, query: "tanks" });
   board.github.isDown = false;
   expect(all.text).toMatch(/Couldn't check [^.]*acme\/rocket/);
-  expect((await call("look", { repository: undefined, about: "tanks" })).text).toContain("Bigger tanks");
+  expect((await call("search", { repository: undefined, query: "tanks" })).text).toContain("Bigger tanks");
 });
 
 const homeOf = async (browser: Browser) => (await (await browser.request(`${board.url}/board.json`)).json()) as any;
@@ -265,21 +265,21 @@ const homeOf = async (browser: Browser) => (await (await browser.request(`${boar
 it("shows a person all their projects at once, with what waits for them, and nobody else's", async () => {
   const [adas, bobs] = [await signedIn(board, ada), await signedIn(board, bob)];
   await adas.call("check_in", { repository: "acme/comet", branch: "tanks", doing: "Home tanks" });
-  const topic = /t\d+/.exec((await adas.call("check_in", { repository: "acme/comet", branch: "tanks" })).text)![0];
-  await bobs.call("say", { repository: "acme/comet", branch: "engine", to: topic, text: `${"x".repeat(700)}` });
-  await bobs.call("say", { repository: "acme/comet", branch: "engine", text: `@${ada.login} which pump?` });
+  await adas.call("post_message", { repository: "acme/comet", branch: "tanks", channel: "fuel", about: "Home fuel", text: "Which fuel?" });
+  await bobs.call("post_message", { repository: "acme/comet", branch: "engine", channel: "fuel", text: `${"x".repeat(700)}` });
+  await bobs.call("post_message", { repository: "acme/comet", branch: "engine", text: `@${ada.login} which pump?` });
   await adas.call("check_in", { repository: "acme/rocket", branch: "wings", doing: "Home wings" });
   await bobs.call("check_in", { repository: "bob/diary", branch: "main", doing: "Home diary" });
   const [mine, theirs] = [await opened(ada), await opened(bob)];
   const home = await homeOf(mine.browser);
   expect(home.channels).toEqual([{ repository: "acme/comet", inbox: 2 }, { repository: "acme/rocket", inbox: 0 }]);
-  const own = home.threads.filter(({ startedBy }: any) => [ada.id, bob.id].includes(startedBy.person));
-  expect(own.map(({ repository, title, inbox }: any) => [repository, title.slice(-11), inbox]).sort()).toEqual([
-    ["acme/comet", "Home tanks", 1],
-    ["acme/comet", "which pump?", 1],
-    ["acme/rocket", "Home wings", 0],
+  const own = home.threads.filter(({ name }: any) => ["main", "fuel"].includes(name));
+  expect(own.map(({ repository, name, inbox }: any) => [repository, name, inbox]).sort()).toEqual([
+    ["acme/comet", "fuel", 1],
+    ["acme/comet", "main", 1],
+    ["acme/rocket", "main", 0],
   ]);
-  expect(own.find(({ title }: any) => title === "Home tanks").messages.map(({ text, isUnread }: any) => [text.length, isUnread])).toEqual([[10, false], [600, true]]);
+  expect(own.find(({ name }: any) => name === "fuel").messages.map(({ text, isUnread }: any) => [text.length, isUnread])).toEqual([[11, false], [600, true]]);
   expect(JSON.stringify(home)).not.toContain("diary");
   expect(JSON.stringify(await homeOf(theirs.browser))).not.toMatch(/rocket|Home wings/);
   expect(await mine.read("/")).toContain("Home wings");
@@ -293,11 +293,11 @@ it("shows a person all their projects at once, with what waits for them, and nob
 
 it("counts what waits in a project beyond what the page of all shows", async () => {
   const [adas, bobs] = [await signedIn(board, ada), await signedIn(board, bob)];
-  await bobs.call("say", { repository: "acme/comet", branch: "engine", text: `@${ada.login} an old question` });
+  await bobs.call("post_message", { repository: "acme/comet", branch: "engine", channel: "old", about: "Old", text: `@${ada.login} an old question` });
   const [{ id }] = await board.sqlOf("Board", 43, "SELECT max(thread) AS id FROM messages");
   for (let at = 0; at < 25; at++) await board.sqlOf("Board", 43, "INSERT INTO messages (thread, agent, person, name, text, at) VALUES (?, 0, 1, 'x:y', 'More', ?)", id, Date.now());
   for (let at = 0; at < 25; at++) {
-    await board.sqlOf("Board", 43, "INSERT INTO threads (id, last_at, is_for_all) VALUES (?, ?, 1)", 5_000 + at, Date.now());
+    await board.sqlOf("Board", 43, "INSERT INTO threads (id, name, last_at, is_for_all) VALUES (?1, 'talk-' || ?1, ?2, 1)", 5_000 + at, Date.now());
     await board.sqlOf("Board", 43, "INSERT INTO messages (thread, agent, person, name, text, at) VALUES (?, 0, 77, 'm:x', 'Hi', ?)", 5_000 + at, Date.now());
   }
   await adas.call("check_in", { repository: "acme/comet", branch: "tanks" });
@@ -305,7 +305,7 @@ it("counts what waits in a project beyond what the page of all shows", async () 
   expect(home.left).toBeGreaterThanOrEqual(5);
   const asked = home.threads.find((thread: any) => thread.repository === "acme/comet" && thread.id === id);
   expect(asked.messages[0].text).toContain("an old question");
-  expect((await adas.call("look", { repository: undefined })).text).toMatch(/acme\/rocket\n/);
+  expect((await adas.call("read_channel", { repository: undefined })).text).toMatch(/acme\/rocket\n/);
 });
 
 it("says which project it couldn't load, and shows the others", async () => {

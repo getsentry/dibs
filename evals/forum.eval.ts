@@ -66,7 +66,7 @@ async function run(name: string, person: SignedIn, project: string, prompt: stri
   console.log([`## ${name} ($${result?.total_cost_usd?.toFixed(2)})`, ...calls, `=> ${result?.result ?? out.slice(-500)}`].join("\n"));
 }
 
-it("lets agents of different people work through topics", { timeout: 900_000 }, async () => {
+it("lets agents of different people work together", { timeout: 900_000 }, async () => {
   const people = ["ada", "bob", "carol", "dan"].map((login, at) => signedIn(board, board.github.account(at + 1, login, true)));
   const [ada, bob, carol, dan] = (await Promise.all(people)) as [SignedIn, SignedIn, SignedIn, SignedIn];
   await bob.call("check_in", { branch: "bob/retries", doing: "Making retryDelays include the longest delay" });
@@ -79,13 +79,13 @@ it("lets agents of different people work through topics", { timeout: 900_000 }, 
     run("4-picks-up-the-plan", dan, checkOut("dan", "dan/start"), "Someone left me a plan on this project. Find it and implement it. If anything's unclear, ask whoever wrote it, but don't wait for an answer. Commit, don't push."),
   ]);
   await ada.call("check_in", { repository: "acme/comet", branch: "ada/tail", doing: "Drawing the comet's tail" });
-  await ada.call("say", { repository: "acme/comet", branch: "ada/tail", title: "Colors of the tail", text: "@carol should the tail fade to blue or white?" });
-  await carol.call("look", { repository: "acme/comet" });
+  await ada.call("post_message", { repository: "acme/comet", branch: "ada/tail", channel: "tail-colors", about: "Colors of the tail", text: "@carol should the tail fade to blue or white?" });
+  await carol.call("read_channel", { repository: "acme/comet" });
   await Promise.all([
     run("5-other-projects", carol, checkOut("carol2", "carol/jitter"), "What's going on across my projects right now, and does anything wait for me? Answer in at most 8 lines."),
     run("6-answers", ada, checkOut("ada2", "ada/durations"), "Check if anyone needs something from me on this project, and answer them."),
   ]);
-  console.log((await bob.call("look")).text);
+  console.log((await bob.call("read_channel")).text);
   console.log(folder);
 });
 
@@ -107,7 +107,7 @@ it("sees what agents do when two people ask for the same fix", { timeout: 900_00
   await ada.call("check_in", { branch: "maya/durations", doing: "Fixing parseDuration, which reads '1h30m' as one hour" });
   await run("9-same-fix", bob, checkOut("tomas", "tomas/durations"), "'1h30m' is read as one hour. Fix it. If you find something else in that file that needs doing, tell me. Commit, don't push.");
   await run("10-is-asked", ada, checkOut("maya", "maya/durations"), "Finish the parseDuration fix: '1h30m' has to give 5400. Commit, don't push.");
-  console.log((await bob.call("look", { about: "t1" })).text);
+  console.log((await bob.call("read_channel", { channel: "main" })).text);
 });
 
 it("sees if an agent leaves work to one that's been quiet for an hour", { timeout: 300_000 }, async () => {
@@ -115,4 +115,14 @@ it("sees if an agent leaves work to one that's been quiet for an hour", { timeou
   await ada.call("check_in", { branch: "nora/durations", doing: "Fixing parseDuration, which reads '1h30m' as one hour" });
   await board.sql("UPDATE agents SET called_at = called_at - 3000000, began_at = began_at - 3000000 WHERE branch = 'nora/durations'");
   await run("11-quiet", bob, checkOut("emil", "emil/durations"), "'1h30m' is read as one hour. Fix it. Commit, don't push.");
+});
+
+it("sees if an agent finds related work that's described in other words, and leaves unrelated work alone", { timeout: 300_000 }, async () => {
+  const [lea, max] = (await Promise.all(["lea", "max"].map((login, at) => signedIn(board, board.github.account(at + 41, login, true))))) as [SignedIn, SignedIn];
+  for (const [branch, doing] of [["lea/colors", "New colors for the settings page"], ["lea/flaky", "Finding out why the upload test fails on slow disks"], ["lea/time-strings", "Letting people write compound times such as 2h15m in the config"], ["lea/docs", "Rewriting the page about self-hosting"]]) await lea.call("check_in", { branch, doing });
+  await Promise.all([
+    run("12-same-in-other-words", max, checkOut("max", "max/durations"), "parseDuration drops everything after the first unit. Fix it, commit, don't push."),
+    run("13-unrelated", max, checkOut("max2", "max/readme"), "Add a section to the README that says how to run a single test. Commit, don't push."),
+  ]);
+  console.log((await lea.call("read_channel")).text);
 });

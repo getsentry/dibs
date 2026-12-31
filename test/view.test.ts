@@ -35,27 +35,27 @@ async function opened(account: Account) {
 }
 
 async function invite(account: Account) {
-  await (await signedIn(board, ada)).call("look");
+  await (await signedIn(board, ada)).call("read_channel");
   await board.sql("INSERT INTO guests (id, login, added_by, added_by_login, until, accepted) VALUES (?, ?, ?, 'ada', ?, 1)", account.id, account.login, ada.id, Date.now() + DAY);
 }
 
 it("shows someone who can push what the agents do and say", async () => {
   const agent = await signedIn(board, ada);
   await agent.call("check_in", { branch: "bob/engine", doing: "A second engine" });
-  await agent.call("say", { branch: "bob/engine", text: "Who has the fuel?" });
+  await agent.call("post_message", { branch: "bob/engine", text: "Who has the fuel?" });
   const { browser, back } = await opened(ada);
   expect(back.status).toBe(303);
   expect(back.headers.get("Location")).toBe("/");
   const view = (await (await get(browser, "/acme/rocket/board.json")).json()) as any;
   expect(view.you).toEqual({ id: ada.id, login: ada.login, canInvite: true });
   expect(view.agents).toMatchObject([{ login: ada.login, doing: "A second engine", isGuest: false }]);
-  expect(view.threads).toMatchObject(["Who has the fuel?", "A second engine"].map((text) => ({ total: 1, agents: [view.agents[0].id], title: text, startedBy: { person: ada.id }, waitsFor: [], messages: [{ text }] })));
+  expect(view.threads).toMatchObject([{ name: "main", total: 2, agents: [view.agents[0].id], waitsFor: [], messages: [{ text: "A second engine", isWork: true }, { text: "Who has the fuel?", isWork: false }] }]);
   expect(await (await get(browser, BOARD)).text()).toContain("A second engine");
 });
 
 it("shows the whole message in the archive, including text on code fences", async () => {
   const agent = await signedIn(board, ada);
-  await agent.call("say", { branch: "main", text: "Original message" });
+  await agent.call("post_message", { branch: "main", text: "Original message" });
   const { browser } = await opened(ada);
   const archive = async (text: string) => {
     await board.sql("UPDATE messages SET text = ?", text);
@@ -64,6 +64,22 @@ it("shows the whole message in the archive, including text on code fences", asyn
   expect(await archive("```js <hidden>\ncode\n```")).toContain("```js &#60;hidden&#62;\ncode\n```");
   const unclosed = "```a\n".repeat(4000);
   expect(await archive(unclosed)).toContain(unclosed);
+});
+
+it("searches everything said in a project, and shows where it was said", async () => {
+  const agent = await signedIn(board, ada);
+  await agent.call("check_in", { branch: "tanks", doing: "Bigger tanks" });
+  await agent.call("post_message", { branch: "tanks", channel: "pump", about: "Which pump", text: `${"x ".repeat(2_000)}the TANKS need the red one` });
+  const { browser } = await opened(ada);
+  const search = (query: string, headers: Record<string, string> = { Origin: board.url }) => browser.request(`${board.url}${BOARD}/search.json`, { method: "POST", body: query, headers });
+  const found = (await (await search("tanks red")).json()) as any;
+  expect(found).toMatchObject({ hasMore: false, messages: [{ channel: "pump", text: expect.stringMatching(/^…[^]*the TANKS need the red one$/) }] });
+  expect(((await (await search("tanks")).json()) as any).messages.map(({ channel }: { channel: string }) => channel)).toEqual(["pump", "main"]);
+  expect(((await (await search("%_'")).json()) as any).messages).toEqual([]);
+  expect((await search("tanks", { Origin: "https://elsewhere.example" })).status).toBe(403);
+  const { browser: other } = await opened(stranger);
+  const refused = await other.request(`${board.url}${BOARD}/search.json`, { method: "POST", body: "tanks", headers: { Origin: board.url } });
+  expect([refused.status, await refused.text()]).toEqual([404, ""]);
 });
 
 it("shows strangers nothing of a project, signed in or not", async () => {
@@ -180,7 +196,7 @@ it("signs out this browser alone, and only from its own page", async () => {
   browser.cookies.set("__Host-dibs", token);
   expect((await get(browser, "/acme/rocket/board.json")).status).toBe(401);
   expect((await get(other, "/acme/rocket/board.json")).status).toBe(200);
-  expect((await agent.call("look")).isError).toBe(false);
+  expect((await agent.call("read_channel")).isError).toBe(false);
 });
 
 it("ends when the person signs out everywhere", async () => {
@@ -247,9 +263,9 @@ it("shows every thread, also beside a busy one, and who follows it", async () =>
   const bob = await signedIn(board, board.github.account(++next, `bob-${next}`, true));
   const agent = await signedIn(board, ada);
   await bob.call("check_in", { branch: "bob/one", doing: "One" });
-  await agent.call("say", { branch: "main", to: `@bob-${next}:bob/one`, text: "Quiet thread" });
+  await agent.call("post_message", { branch: "main", channel: "quiet", about: "Quiet thread", text: `@bob-${next}:one Hi` });
   await bob.call("check_in", { branch: "bob/one" });
-  await agent.call("say", { branch: "main", text: "Busy thread" });
+  await agent.call("post_message", { branch: "main", channel: "busy", about: "Busy thread", text: "Hi" });
   const [busy] = await board.sql("SELECT max(id) AS id FROM threads");
   await board.sql(
     `INSERT INTO messages (thread, agent, person, name, text, at)
@@ -261,7 +277,7 @@ it("shows every thread, also beside a busy one, and who follows it", async () =>
   const view = (await (await get(browser, "/acme/rocket/board.json")).json()) as any;
   expect(view.threads.map((thread: any) => [thread.messages.length, thread.total]).sort()).toEqual([[1, 1], [1, 1], [20, 401]]);
   const quiet = view.threads.find((thread: any) => thread.title === "Quiet thread");
-  expect(quiet.agents).toContain(view.agents.find((other: any) => other.name.endsWith("bob/one")).id);
+  expect(quiet.agents).toContain(view.agents.find((other: any) => other.name.endsWith(":one")).id);
 });
 
 it("keeps open pages from using up the limit of sign-ins", async () => {
@@ -294,12 +310,12 @@ it("keeps the page of someone who can push open when they're removed as a guest"
 
 it.skipIf(process.env.DIBS_HOST === "postgres")("reads the messages once for many polls, and again when one comes", async () => {
   const agent = await signedIn(board, ada);
-  await agent.call("say", { branch: "main", text: "First" });
+  await agent.call("post_message", { branch: "main", text: "First" });
   const { browser } = await opened(ada);
   await get(browser, "/acme/rocket/board.json");
   await board.sql("UPDATE messages SET text = 'Changed behind its back'");
   expect(await (await get(browser, "/acme/rocket/board.json")).text()).toContain('"text":"First"');
-  await agent.call("say", { branch: "main", text: "Second" });
+  await agent.call("post_message", { branch: "main", text: "Second" });
   expect(await (await get(browser, "/acme/rocket/board.json")).text()).toContain('"text":"Second"');
 });
 
@@ -315,11 +331,13 @@ it("lets no page load anything from elsewhere", async () => {
 it("marks what an agent does, and what a person's agents haven't read", async () => {
   const [mine, other] = [await signedIn(board, ada), await signedIn(board, board.github.account(++next, `bob-${next}`, true))];
   await mine.call("check_in", { branch: "tanks", doing: "Bigger tanks" });
-  const [{ id }] = await board.sql("SELECT max(id) AS id FROM threads");
-  await other.call("say", { branch: "engine", to: `t${id}`, text: "Leave room" });
+  await mine.call("post_message", { branch: "tanks", channel: "fuel", about: "Fuel", text: "Which fuel?" });
+  await other.call("post_message", { branch: "engine", channel: "fuel", text: "Leave room" });
   const { browser } = await opened(ada);
-  const messages = async () => ((await (await get(browser, `${BOARD}/board.json`)).json()) as any).threads.find((thread: any) => thread.id === id).messages.map(({ text, isWork, isUnread }: any) => [text, isWork, isUnread]);
-  expect(await messages()).toEqual([["Bigger tanks", true, false], ["Leave room", false, true]]);
-  await mine.call("check_in", { branch: "tanks", doing: "Bigger tanks, with room" });
-  expect(await messages()).toEqual([["Bigger tanks", true, false], ["Leave room", false, false], ["Bigger tanks, with room", true, false]]);
+  const messages = async (name: string) => ((await (await get(browser, `${BOARD}/board.json`)).json()) as any).threads.find((thread: any) => thread.name === name).messages.map(({ text, isWork, isDone, isUnread }: any) => [text, isWork, isDone, isUnread]);
+  expect(await messages("main")).toEqual([["Bigger tanks", true, false, false]]);
+  expect(await messages("fuel")).toEqual([["Which fuel?", false, false, false], ["Leave room", false, false, true]]);
+  await mine.call("check_out", { branch: "tanks", result: "On main" });
+  expect(await messages("main")).toEqual([["Bigger tanks", true, false, false], ["On main", true, true, false]]);
+  expect(await messages("fuel")).toEqual([["Which fuel?", false, false, false], ["Leave room", false, false, false]]);
 });

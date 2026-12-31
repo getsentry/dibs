@@ -25,13 +25,13 @@ const mcp = (token?: string) =>
       Accept: "application/json, text/event-stream",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "look", arguments: { repository: "acme/rocket" } } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_channel", arguments: { repository: "acme/rocket" } } }),
   });
 
 it("signs in someone who can push, and posts under their GitHub name", async () => {
   const { client, call } = await signedIn(board, ada);
-  expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["check_in", "look", "say"]);
-  expect((await call("check_in", { branch: "main" })).text).toContain(`You are ${ada.login}:main on acme/rocket`);
+  expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["check_in", "check_out", "post_message", "read_channel", "search"]);
+  expect((await call("check_in", { branch: "main" })).text).toContain(`You are ${ada.login}:agent on acme/rocket`);
 });
 
 const webhook = (body: object, secret = WEBHOOK_SECRET) => {
@@ -50,15 +50,15 @@ it("asks GitHub for no permissions, with PKCE and a state", async () => {
 
 it("signs in anyone, and refuses a project they can't push to like one that isn't there", async () => {
   const { call } = await signedIn(board, stranger);
-  const refused = await call("look");
+  const refused = await call("read_channel");
   expect(refused.isError).toBe(true);
   expect(refused.text).toContain("isn't on dibs, or the GitHub account you're signed in with can't push to it");
-  expect((await call("look", { repository: "acme/nowhere" })).text).toBe(refused.text);
+  expect((await call("read_channel", { repository: "acme/nowhere" })).text).toBe(refused.text);
 });
 
 it("lets nobody in when GitHub doesn't say who can push", async () => {
   board.github.omitPermissions = true;
-  expect((await (await signedIn(board, ada)).call("look")).isError).toBe(true);
+  expect((await (await signedIn(board, ada)).call("read_channel")).isError).toBe(true);
 });
 
 it("answers a missing or made-up token with where to sign in", async () => {
@@ -77,10 +77,10 @@ it("doesn't accept GitHub's tokens as its own", async () => {
 
 it("shuts out someone at the next check once they can't push anymore", async () => {
   const { call } = await signedIn(board, ada);
-  expect((await call("look")).isError).toBe(false);
+  expect((await call("read_channel")).isError).toBe(false);
   ada.canPush = false;
   await board.recheckNow();
-  const refused = await call("look");
+  const refused = await call("read_channel");
   expect(refused.isError).toBe(true);
   expect(refused.text).toContain("can't push to it");
 });
@@ -96,8 +96,8 @@ it("ends every app's sign-in when the person revokes the board at GitHub", async
     body: new URLSearchParams({ grant_type: "refresh_token", refresh_token, client_id: app.information.client_id }),
   });
   expect(refreshed.status).toBe(400);
-  expect((await other.call("look")).isError).toBe(false);
-  expect((await (await signedIn(board, ada)).call("look")).isError).toBe(false);
+  expect((await other.call("read_channel")).isError).toBe(false);
+  expect((await (await signedIn(board, ada)).call("read_channel")).isError).toBe(false);
 });
 
 it("never revokes GitHub's token, which GitHub would report as the person signing out", async () => {
@@ -110,22 +110,22 @@ it("believes only GitHub's own word that someone revoked it", async () => {
   const { call } = await signedIn(board, ada);
   expect((await webhook({ action: "revoked", sender: { id: ada.id } }, "guessed")).status).toBe(401);
   expect((await fetch(`${board.url}/webhook`, { method: "POST", body: "{}" })).status).toBe(401);
-  expect((await call("look")).isError).toBe(false);
+  expect((await call("read_channel")).isError).toBe(false);
 });
 
 it("lets nobody in where its app isn't installed, and says where to add it", async () => {
   const { call } = await signedIn(board, ada);
-  expect((await call("look")).isError).toBe(false);
+  expect((await call("read_channel")).isError).toBe(false);
   board.github.uninstall();
   await board.recheckNow();
-  expect((await call("look")).text).toContain("https://github.com/apps/dibs-test/installations/new");
+  expect((await call("read_channel")).text).toContain("https://github.com/apps/dibs-test/installations/new");
 });
 
 it("counts only write and admin as being able to push", async () => {
   for (const [permission, isRefused] of [["admin", false], ["write", false], ["read", true], ["none", true], ["owner", true]] as const) {
     const person = board.github.account(++next, `eve-${next}`, true);
     person.permission = permission;
-    expect((await (await signedIn(board, person)).call("look")).isError).toBe(isRefused);
+    expect((await (await signedIn(board, person)).call("read_channel")).isError).toBe(isRefused);
   }
 });
 
@@ -136,18 +136,18 @@ it("doesn't mistake whoever took over a GitHub name for the person", async () =>
   board.github.accounts.splice(board.github.accounts.indexOf(heir), 1);
   board.github.accounts.unshift(heir);
   await board.recheckNow();
-  expect((await call("look")).isError).toBe(true);
+  expect((await call("read_channel")).isError).toBe(true);
 });
 
 it("lets nobody in on an old check while GitHub is down", async () => {
   const { call } = await signedIn(board, ada);
   await board.recheckNow();
   board.github.isDown = true;
-  const refused = await call("look");
+  const refused = await call("read_channel");
   expect(refused.isError).toBe(true);
   expect(refused.text).toContain("GitHub isn't answering");
   board.github.isDown = false;
-  expect((await call("look")).isError).toBe(false);
+  expect((await call("read_channel")).isError).toBe(false);
 });
 
 it("gives whoever takes over a repository's name an empty board", async () => {
@@ -155,15 +155,15 @@ it("gives whoever takes over a repository's name an empty board", async () => {
   try {
     const old = other.github.repositories[0]!;
     const eve = await signedIn(other, other.github.account(1, "eve", true));
-    await eve.call("say", { branch: "main", text: "Ours" });
+    await eve.call("post_message", { branch: "main", text: "Ours" });
     old.name = "acme/rocket-old";
     other.github.add(43, "acme/rocket");
     const heir = other.github.account(2, "heir", true);
     heir.pushesOnlyTo = ["acme/rocket"];
     const { call } = await signedIn(other, heir);
-    expect((await call("look")).isError).toBe(false);
-    expect((await call("look")).text).not.toContain("Ours");
-    expect((await call("look", { repository: "acme/rocket-old" })).isError).toBe(true);
+    expect((await call("read_channel")).isError).toBe(false);
+    expect((await call("read_channel")).text).not.toContain("Ours");
+    expect((await call("read_channel", { repository: "acme/rocket-old" })).isError).toBe(true);
   } finally {
     await other.stop();
   }
@@ -173,13 +173,13 @@ it("goes on when the repository gets a new name", async () => {
   const other = await startBoard();
   try {
     const { call } = await signedIn(other, other.github.account(1, "eve", true));
-    await call("say", { branch: "main", text: "Still here" });
+    await call("post_message", { branch: "main", text: "Still here" });
     Object.assign(other.github.repositories[0]!, { oldName: "acme/rocket", name: "acme/comet" });
     other.github.appTokens.clear();
     await other.recheckNow();
-    expect((await call("look")).text).toContain("Still here");
+    expect((await call("read_channel")).text).toContain("Still here");
     const { call: later } = await signedIn(other, other.github.account(2, "fay", true));
-    for (const repository of ["acme/rocket", "acme/comet"]) expect((await later("look", { repository })).text).toContain("Still here");
+    for (const repository of ["acme/rocket", "acme/comet"]) expect((await later("read_channel", { repository })).text).toContain("Still here");
   } finally {
     await other.stop();
   }
@@ -193,7 +193,7 @@ it("signs a person out of every app, and nobody else, on the sign-out page", asy
   const page = await browser.request(browser.approveAtGitHub(await browser.post("/sign-out", {})));
   expect(await page.text()).toContain(`as ${ada.login} has to sign in again`);
   for (const { app } of apps) expect((await mcp(app.saved.access_token)).status).toBe(401);
-  expect((await other.call("look")).isError).toBe(false);
+  expect((await other.call("read_channel")).isError).toBe(false);
 });
 
 it("keeps a sign-in's purpose and browser", async () => {
@@ -203,7 +203,7 @@ it("keeps a sign-in's purpose and browser", async () => {
   expect((await new Browser(board, ada).request(back)).status).toBe(400);
   back.searchParams.set("state", back.searchParams.get("state")!.replace("signout.", "page."));
   expect((await browser.request(back)).status).toBe(400);
-  expect((await call("look")).isError).toBe(false);
+  expect((await call("read_channel")).isError).toBe(false);
 });
 
 it("reads no endless webhook", async () => {
@@ -290,23 +290,23 @@ it("lets a pusher invite someone, and take it back at once", async () => {
   expect((await browser.post("/acme/rocket/guests", { add: stranger.login })).status).toBe(303);
   await new Browser(board, stranger).join();
   const guest = await signedIn(board, stranger);
-  expect((await guest.call("look")).isError).toBe(false);
+  expect((await guest.call("read_channel")).isError).toBe(false);
   await browser.post("/acme/rocket/guests", { remove: String(stranger.id) });
-  expect((await guest.call("look")).isError).toBe(true);
+  expect((await guest.call("read_channel")).isError).toBe(true);
 });
 
 it("ends an invitation after its 30 days", async () => {
-  await (await signedIn(board, ada)).call("look");
+  await (await signedIn(board, ada)).call("read_channel");
   await board.sql("INSERT INTO guests (id, login, added_by, added_by_login, until, accepted) VALUES (?, ?, ?, 'ada', ?, 1)", stranger.id, stranger.login, ada.id, Date.now() + 60_000);
   const guest = await signedIn(board, stranger);
-  expect((await guest.call("look")).isError).toBe(false);
+  expect((await guest.call("read_channel")).isError).toBe(false);
   await board.sql("UPDATE guests SET until = 1 WHERE id = ?", stranger.id);
-  expect((await guest.call("look")).isError).toBe(true);
+  expect((await guest.call("read_channel")).isError).toBe(true);
 });
 
 it("lets neither guests nor strangers invite", async () => {
   expect((await new Browser(board, stranger).openGuests()).status).toBe(404);
-  await (await signedIn(board, ada)).call("look");
+  await (await signedIn(board, ada)).call("read_channel");
   await board.sql("INSERT INTO guests (id, login, added_by, added_by_login, until, accepted) VALUES (?, ?, ?, 'ada', ?, 1)", stranger.id, stranger.login, ada.id, Date.now() + 60_000);
   expect((await new Browser(board, stranger).openGuests()).status).toBe(403);
 });
@@ -323,14 +323,14 @@ it("lets a person use several apps at once", async () => {
   const both = await Promise.all([signedIn(board, ada), signedIn(board, ada)]);
   await new Browser(board, ada).openGuests();
   await board.recheckNow();
-  for (const { call } of both) expect((await call("look")).isError).toBe(false);
+  for (const { call } of both) expect((await call("read_channel")).isError).toBe(false);
 });
 
 it("remembers nobody on a board that refused them", async () => {
-  await (await signedIn(board, stranger)).call("look");
+  await (await signedIn(board, stranger)).call("read_channel");
   expect(await board.sql("SELECT * FROM people WHERE id = ?", stranger.id)).toEqual([]);
   const { call } = await signedIn(board, ada);
-  expect((await call("say", { branch: "main", text: `Hi @${stranger.login}` })).text).toContain("can't open this project here");
+  expect((await call("post_message", { branch: "main", text: `Hi @${stranger.login}` })).text).toContain("can't open this project here");
   expect(await board.sql("SELECT * FROM tags")).toEqual([]);
 });
 
@@ -348,10 +348,10 @@ it("shuts out the guests of someone who can't push anymore, though they never ca
   await browser.post("/acme/rocket/guests", { add: stranger.login });
   await new Browser(board, stranger).join();
   const guest = await signedIn(board, stranger);
-  expect((await guest.call("look")).isError).toBe(false);
+  expect((await guest.call("read_channel")).isError).toBe(false);
   ada.canPush = false;
   await board.recheckNow();
-  expect((await guest.call("look")).isError).toBe(true);
+  expect((await guest.call("read_channel")).isError).toBe(true);
 });
 
 it("asks GitHub no more about someone it just refused", async () => {
@@ -359,9 +359,9 @@ it("asks GitHub no more about someone it just refused", async () => {
   const { call } = await signedIn(board, ada);
   ada.canPush = false;
   await board.recheckNow();
-  await call("look");
+  await call("read_channel");
   const before = board.github.requests.length;
-  for (let i = 0; i < 5; i++) expect((await call("look")).isError).toBe(true);
+  for (let i = 0; i < 5; i++) expect((await call("read_channel")).isError).toBe(true);
   expect(board.github.requests.length).toBe(before);
 });
 
@@ -383,7 +383,7 @@ it("doesn't let a slow old answer undo a newer one", async () => {
   release();
   await slow;
   expect(await board.sql("SELECT * FROM guests WHERE id = ?", stranger.id)).toEqual([]);
-  expect((await call("look")).isError).toBe(true);
+  expect((await call("read_channel")).isError).toBe(true);
 });
 
 it("lets no sign-in that began before a sign-out finish after it", async () => {
@@ -401,5 +401,5 @@ it("lets no sign-in that began before a sign-out finish after it", async () => {
   } finally {
     board.github.answer = answer;
   }
-  expect((await (await signedIn(board, ada)).call("look")).isError).toBe(false);
+  expect((await (await signedIn(board, ada)).call("read_channel")).isError).toBe(false);
 });

@@ -1,0 +1,33 @@
+const LONGEST_NAME = 24;
+const LONGEST_CHANNEL = 40;
+const NOT_A_NAME = /^(?:main|master|trunk|head|dev|develop|t\d+|m\d+)$/;
+const RESERVED_CHANNEL = /^(?:inbox|all|search|[tm]\d+)$/;
+const SMALL = new Set("a an the and or of for in on at to by with from into onto as is are be it its this that only one all new so how what when more less no not make makes add adds fix fixes change update build get let use faster better bigger smaller".split(" "));
+
+export const MAIN = "main";
+
+export const branchId = (branch: string) => /(?:^|\/)(?=[0-9a-f]*\d)([0-9a-f]{7,40})(?:-|$)/.exec(branch)?.[1];
+
+function slug(text: string, longest: number): string {
+  const words = text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, " ").trim().split(" ");
+  let made = words[0]!.slice(0, longest);
+  for (const word of words.slice(1)) {
+    if (made.length + 1 + word.length > longest) break;
+    made += `-${word}`;
+  }
+  return made;
+}
+
+const usable = (name: string) => (name && !NOT_A_NAME.test(name) && !branchId(name) ? name : "");
+
+export function agentName(asked: string | undefined, branch: string, doing: string): string {
+  const last = branch.split("/").at(-1)!;
+  const id = branchId(last);
+  const words = doing.split(/\s+/).filter((word) => /^[A-Za-z]/.test(word) && !SMALL.has(word.toLowerCase()) && !/ing$/i.test(word)).slice(0, 2);
+  return usable(slug(asked ?? "", LONGEST_NAME)) || usable(slug(id ? last.slice(last.indexOf(id) + id.length) : last, LONGEST_NAME)) || usable(slug(words.join(" "), LONGEST_NAME)) || "agent";
+}
+
+export function channelName(text: string): string | undefined {
+  const name = slug(text.replace(/^\s*#/, ""), LONGEST_CHANNEL);
+  return name && !RESERVED_CHANNEL.test(name) ? name : undefined;
+}

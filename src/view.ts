@@ -3,7 +3,7 @@ type Thread = BoardView["threads"][number];
 export type ProjectOverview = {
   inbox: number;
   left: number;
-  threads: (Pick<Thread, "id" | "title" | "startedBy" | "waitsFor" | "at" | "total" | "unread" | "awaitsYou" | "askedIn" | "messages"> & { inbox: number })[];
+  threads: (Pick<Thread, "id" | "name" | "title" | "openedAt" | "startedBy" | "waitsFor" | "at" | "total" | "unread" | "awaitsYou" | "askedIn" | "messages"> & { inbox: number })[];
 };
 
 export type Channel = { repository: string; inbox: number };
@@ -32,7 +32,9 @@ export type BoardView = {
   }[];
   threads: {
     id: number;
+    name: string;
     title: string;
+    openedAt: number;
     startedBy: { person: number; name: string };
     waitsFor: { person: number; name: string }[];
     at: number;
@@ -42,6 +44,6 @@ export type BoardView = {
     awaitsYou: boolean;
     askedIn: number | null;
     yourBranches: string[];
-    messages: { id: number; person: number; name: string; text: string; at: number; isWork: boolean; isUnread: boolean; canDelete: boolean }[];
+    messages: { id: number; person: number; name: string; text: string; at: number; isWork: boolean; isDone: boolean; isUnread: boolean; canDelete: boolean }[];
   }[];
 };

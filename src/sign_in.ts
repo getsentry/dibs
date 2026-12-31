@@ -26,6 +26,7 @@ const SIGN_OUT_STATE = "signout.";
 const TEN_MINUTES = 600;
 const DATA_HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin" };
 const MOST_APPS = 50;
+const LONGEST_SEARCH = 200;
 const LONGEST_PLACE = 60;
 
 class Blocked extends Error {}
@@ -197,6 +198,16 @@ export async function boardData(request: Request, env: Env, name: string): Promi
   const answer = "refused" in found ? found : await env.boardOf(found.id).view(session.person.id);
   if ("refused" in answer) return refused(STATUS_OF_REFUSAL[answer.refused]);
   return asData(request, answer.view);
+}
+
+export async function search(request: Request, env: Env, name: string): Promise<Response> {
+  const refused = (status: number) => new Response(null, { status, headers: DATA_HEADERS });
+  if (!isFromHere(request, env)) return refused(403);
+  const visit = await visitOf(request, env, name);
+  if (!visit) return refused(401);
+  const { session, found } = visit;
+  const answer = "refused" in found ? found : await env.boardOf(found.id).findMessages(session.person.id, (await request.text()).slice(0, LONGEST_SEARCH));
+  return "refused" in answer ? refused(STATUS_OF_REFUSAL[answer.refused]) : Response.json(answer, { headers: DATA_HEADERS });
 }
 
 async function asData(request: Request, view: HomeView | BoardView): Promise<Response> {
