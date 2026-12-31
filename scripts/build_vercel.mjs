@@ -27,6 +27,6 @@ await build({
 write(`${FUNCTION}/.vc-config.json`, { runtime: "nodejs24.x", handler: "index.mjs", launcherType: "Nodejs", shouldAddHelpers: false, supportsResponseStreaming: true, maxDuration: 90 });
 write(`${OUT}/config.json`, {
   version: 3,
-  routes: [{ src: "/[^/]+\\.(?:js|css|svg|ico)", headers, continue: true }, { handle: "filesystem" }, { src: "/.*", dest: "/index" }],
+  routes: [{ src: "/[^/]+\\.(?:js|css|svg|ico|webp)", headers, continue: true }, { handle: "filesystem" }, { src: "/.*", dest: "/index" }],
   crons: [{ path: "/cleanup", schedule: "0 4 * * *" }],
 });

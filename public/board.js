@@ -90,6 +90,13 @@ function inline(text) {
   return text.split(/(`[^`\n]+`)/).flatMap((part, index) => index % 2 ? make("code", {}, part) : withTags(part));
 }
 
+function fenced(text) {
+  const [first] = text.match(/^[^\n]*\n?/);
+  const last = /\n```[^\S\n]*$/.exec(text)?.[0].slice(1) ?? "";
+  const end = text.length - last.length;
+  return make("pre", {}, make("span", { class: "fence" }, first), text.slice(first.length, end), last && make("span", { class: "fence" }, last));
+}
+
 function said(text) {
   const parts = [];
   let start = 0;
@@ -101,13 +108,13 @@ function said(text) {
       inCode = true;
     } else if (line.trimEnd() === "```") {
       const end = index + line.length;
-      parts.push(make("pre", {}, text.slice(start, end)));
+      parts.push(fenced(text.slice(start, end)));
       start = end;
       inCode = false;
     }
   }
   const rest = text.slice(start);
-  return inCode ? [...parts, make("pre", {}, rest)] : [...parts, ...inline(rest)];
+  return inCode ? [...parts, fenced(rest)] : [...parts, ...inline(rest)];
 }
 
 const branch = (key, ...name) => make("span", { class: "branch", "data-key": key }, make("span", {}, ...name));
