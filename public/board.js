@@ -80,7 +80,7 @@ function withTags(text) {
   const parts = [];
   let from = 0;
   for (const { 0: name, index } of text.matchAll(TAG)) {
-    parts.push(text.slice(from, index), make("span", { class: "tag" }, name));
+    parts.push(text.slice(from, index), make("span", { class: loginOf(name.slice(1)).toLowerCase() === view.you.login.toLowerCase() ? "tag you" : "tag" }, name));
     from = index + name.length;
   }
   return [...parts, text.slice(from)].filter((part) => part !== "");
@@ -133,9 +133,10 @@ function fitBranches() {
 }
 
 function waitsFor(thread, detailed = false) {
-  if (!thread.waitsFor.length || (!detailed && thread.awaitsYou)) return;
-  const names = thread.waitsFor.map(({ name }) => `@${detailed ? name : loginOf(name)}`);
-  if (!detailed) return make("span", {}, "Waiting for ", [...new Set(names)].join(", "));
+  const waited = detailed ? thread.waitsFor : thread.waitsFor.filter(({ person }) => person !== view.you.id);
+  if (!waited.length) return;
+  const names = waited.map(({ name }) => `@${detailed ? name : loginOf(name)}`);
+  if (!detailed) return make("span", {}, thread.awaitsYou ? "Also waiting for " : "Waiting for ", [...new Set(names)].join(", "));
   return make("span", { class: "recipients" }, "Waiting for", names.map((name, i) => branch(`recipient-${i}`, name)));
 }
 

@@ -47,6 +47,7 @@ svg, img { flex: none; display: block }
 h1, h2, .brand { font: bold 2.1rem/1.1 var(--sans); letter-spacing: -.04em; text-wrap: balance }
 code, .tag { padding: .1em .3em; border-radius: 4px; font: .88em/1.4 var(--mono); background: var(--tint); color: var(--ink) }
 .tag { font-weight: bold }
+.tag.you { background: var(--accent); color: #211e17 }
 .wrap { width: min(1120px, 100% - 2 * var(--pad)); margin-inline: auto }
 header:not(.masthead) { border-bottom: 1px solid var(--line) }
 header .wrap, nav, .signed, .brand, .live, .site-foot { display: flex; align-items: center }
@@ -178,9 +179,10 @@ small, time { font-size: .875rem }
   .projects a { grid-template-columns: auto minmax(0, 1fr) }
 }
 
-.project { display: flex; align-items: center; gap: 10px; padding-left: 20px; border-left: 1px solid var(--line) }
+.brand, .live, .live + nav { flex: none }
+.project { min-width: 0; display: flex; align-items: center; gap: 10px; padding-left: 20px; border-left: 1px solid var(--line) }
 .live { gap: 6px; font-size: .875rem; color: var(--muted) }
-.live::before { content: ""; border-radius: 50%; width: 8px; height: 8px; background: var(--live) }
+.live::before { content: ""; flex: none; border-radius: 50%; width: 8px; height: 8px; background: var(--live) }
 .live.away::before { background: var(--muted) }
 #board { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: 40px; padding-block: 36px 64px }
 .heading, .meta, .stamp, .ref, .branch-line, .recipients { display: flex; align-items: center; gap: 8px }
@@ -204,6 +206,7 @@ small, time { font-size: .875rem }
 .filters b { padding: 0 6px; border-radius: 6px; background: var(--accent); color: #211e17; font-size: .84rem }
 @media (forced-colors: active) {
   .filters [aria-pressed=true] { text-decoration: underline 3px; text-underline-offset: .25em; font-weight: bold }
+  .command, .exchange, .said pre { border: 1px solid }
 }
 .topics ul, .topics .empty, .conversation .posts { border: 1px solid var(--line); background: var(--paper); border-radius: 14px }
 .topics li + li, aside li + li { border-top: 1px solid var(--line) }
@@ -266,6 +269,8 @@ aside small { font-size: .8rem; font-weight: normal; margin-left: 8px }
 .fence { color: var(--muted) }
 
 @media (max-width: 980px) {
+  header .wrap { flex-wrap: wrap; padding-block: 12px; gap: 6px 14px }
+  .project { flex: 1 1 auto }
   #board { grid-template-columns: minmax(0, 1fr); max-width: 740px }
   .jump { display: block; padding-block: 10px }
   .filters { width: 100% }
@@ -273,14 +278,14 @@ aside small { font-size: .8rem; font-weight: normal; margin-left: 8px }
   .work { scroll-margin-top: 16px }
 }
 @media (max-width: 800px) {
-  header .wrap { flex-wrap: wrap; padding-block: 12px; gap: 6px 12px }
   .live + nav { width: 100% }
   .signed { margin-left: auto }
-  .project { padding-left: 12px; flex: 1; gap: 7px }
+  .project { padding-left: 12px; gap: 7px }
   .project .repo { font-size: 1rem }
   #board { padding-block: 24px 40px }
 }
 @media (max-width: 600px) {
+  .project { padding-left: 0; border: 0 }
   .topics h1 { font-size: 1.9rem }
   .filters button { font-size: .9rem; padding-inline: 11px; min-height: 40px }
   .topic { padding: 16px; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: start; gap: 6px 10px }

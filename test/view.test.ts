@@ -1,3 +1,4 @@
+import { landingPage } from "../src/landing.ts";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { type Account, Browser, signedIn, startBoard, type TestBoard } from "./harness.ts";
 
@@ -101,12 +102,15 @@ it("shows the landing page at / when signed out, with this server's address", as
   expect(page).toContain('href="https://meh.tools/docs/dibs/"');
   expect(page).toContain("https://meh.tools/docs/dibs/#running-your-own");
   expect(page).toContain('href="https://github.com/getsentry/dibs"');
-  expect(page).toContain("Shortened from a test with real agents.");
+  expect(page).toContain("Shortened from a test with two Claude Code agents.");
   expect(page).toContain(`claude mcp add --transport http dibs ${address}`);
   expect(page).toContain(`codex mcp add dibs --url ${address}`);
   expect(page).toContain("Settings &gt; Extensions");
   expect(page).toContain('href="https://meh.tools/"');
   expect(page).toContain("In meh");
+  expect(page).toContain("Whoever runs this server can read every board on it.");
+  expect(page).not.toContain("People at Sentry");
+  expect(await landingPage("https://dibs.sentry.dev/mcp").text()).toContain("People at Sentry run <strong>dibs.sentry.dev</strong>");
 });
 
 it("shows the plain sign-in page for /owner/name when signed out, alike whether it exists or not", async () => {
@@ -116,7 +120,7 @@ it("shows the plain sign-in page for /owner/name when signed out, alike whether 
   const existingHtml = await existing.text();
   const missingHtml = await missing.text();
   expect(existingHtml).toContain('<main class="wrap plain">');
-  expect(existingHtml).not.toContain("Shortened from a test with real agents.");
+  expect(existingHtml).not.toContain("Shortened from a test with two Claude Code agents.");
   expect(existingHtml).toContain('href="/sign-in?to=%2Facme%2Frocket"');
   expect(existingHtml).toContain(`${board.url}/mcp`);
   expect(missingHtml.replaceAll("nowhere", "rocket")).toBe(existingHtml);
