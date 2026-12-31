@@ -119,8 +119,8 @@ it("moves what agents did from topics of their own to #main, once, and names the
   database.exec("ALTER TABLE threads DROP COLUMN name");
   for (const [id, branch, name] of [[1, "42c8656", "ada:42c8656"], [2, "x/fuel-pump", "ada:x/fuel-pump"]] as const)
     database.exec("INSERT INTO agents (id, person, login, branch, name, doing, called_at, arrived_after) VALUES (?, 1, 'ada', ?, ?, 'Bigger tanks', ?, 0)", id, branch, name, now);
-  for (const [id, title, isWork] of [[1, "Bigger tanks", 1], [2, "Who takes the pump?", 0], [3, "Who takes the pump?", 0], [4, "", 0], [5, "Move the conversation page onto the new renderer", 0], [6, "Move the conversation page onto the new renderer", 0]] as const) {
-    database.exec("INSERT INTO threads (id, title, last_at, work_of) VALUES (?, ?, ?, ?)", id, title, now, isWork);
+  for (const [id, title, isWork] of [[1, "Bigger tanks", 1], [2, "Who takes the pump?", 0], [3, "Who takes the pump?", 0], [4, "Paint, please", 0], [5, "Move the conversation page onto the new renderer", 0], [6, "Move the conversation page onto the new renderer", 0]] as const) {
+    database.exec("INSERT INTO threads (id, title, titled_by, last_at, work_of) VALUES (?, ?, 1, ?, ?)", id, title, now, isWork);
     database.exec("INSERT INTO messages (thread, agent, person, name, text, at, is_work) VALUES (?, ?, 1, ?, 'Paint, please', ?, ?)", id, isWork ? 1 : 2, isWork ? "ada:42c8656" : "ada:x/fuel-pump", now, isWork);
     database.exec("INSERT INTO members (thread, agent, seen, follows) VALUES (?, 1, 0, 1)", id);
   }
@@ -136,6 +136,7 @@ it("moves what agents did from topics of their own to #main, once, and names the
     { name: "move-the-conversation-page-onto-the-2", said_by: "ada:fuel-pump" },
   ]);
   expect(database.exec("SELECT thread FROM members ORDER BY thread").toArray()).toEqual([2, 3, 4, 5, 6].map((thread) => ({ thread })));
+  expect(database.exec("SELECT id, titled_by FROM threads WHERE name = 'who-takes-the-pump' OR name = 'paint-please' ORDER BY id").toArray()).toEqual([{ id: 2, titled_by: 1 }, { id: 4, titled_by: 0 }]);
   const byTheVersionBefore = database.exec<{ id: number }>("INSERT INTO threads (title, last_at, work_of) VALUES ('Tanks', ?, 1) RETURNING id", now).one().id;
   database.exec("INSERT INTO messages (thread, agent, person, name, text, at, is_work) VALUES (?, 1, 1, 'ada:tanks', 'Tanks', ?, 1)", byTheVersionBefore, now);
   database.exec("INSERT INTO members (thread, agent, seen, follows) SELECT id, 1, 0, 1 FROM threads WHERE name = 'main'");

@@ -25,7 +25,7 @@ function slug(text: string, longest: number): string {
 
 const usable = (name: string) => (name && !NOT_A_NAME.test(name) && !idIn(name) ? name : "");
 
-export const isReadable = (branch: string) => usable(slug(branch, LONGEST_NAME)) === branch;
+export const isReadable = (name: string) => !name.includes("/") && !idIn(name);
 
 export function agentName(asked: string | undefined, branch: string, doing: string): string {
   const last = branch.split("/").at(-1)!;
