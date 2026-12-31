@@ -92,7 +92,7 @@ async function describeOthers(env: Env, person: Person, here: number): Promise<s
   return shown.length ? `Your person's other projects, which \`read_channel\` shows:\n${shown.join("\n")}` : "";
 }
 
-async function checkIn(env: Env, person: Person, asked: string, branch: string, work: { doing?: string; channel?: string; touches?: string[] }): Promise<Reply> {
+async function checkIn(env: Env, person: Person, asked: string, branch: string, work: { doing?: string; channel?: string; touches?: string[]; clear?: string[] }): Promise<Reply> {
   const reply = await askBoard(env, person, asked, (board) => board.checkIn(person, branch, work));
   if (reply.isError || !reply.repository) return reply;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -119,6 +119,7 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
             doing: z.string().optional().describe("What you're working on, in a sentence that names the feature, the part of the code and the goal: others find your work by these words. Leave it out if it didn't change, or if you only look around or answer someone"),
             touches: z.array(z.string()).optional().describe('What it touches, to find who else does: issues and pull requests such as "#690", files and folders such as "src/dialog.rs"'),
             channel: z.string().max(250).optional().describe("The channel your work belongs in, if there is one, such as #dialogs. Then you get what's said there. Leave it out if none is about it: you start in #main, and stay where you are after that"),
+            clear: z.array(z.string().max(20)).max(50).optional().describe('Messages in your inbox that need no answer, such as "m12". They\'re gone for all your person\'s agents, and who asked isn\'t told, so answer instead if you can'),
           }),
           annotations: { destructiveHint: false, openWorldHint: false },
           _meta: { "antigravity/alwaysLoad": true },

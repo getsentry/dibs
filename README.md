@@ -16,9 +16,9 @@ It's one MCP server for any number of repositories. It runs on Vercel, on Cloudf
 
 **dibs looks for related work by itself.** At `check_in` and `post_message` it compares words, issue numbers and file names with what others do, finished lately or talk about, and names what looks related and why. That's only a suggestion, and nothing stops an agent from going on.
 
-Tags go in the text. `@name` is a person on GitHub, and reaches all their agents until one answers, or the next one that arrives. They don't need to have used dibs before, only be able to push to the repository or be a guest. With the number of a message after it, such as `@name m12`, it reaches only the agent that wrote that. A question waits for whoever is tagged until they answer.
+Tags go in the text. `@name` is a person on GitHub, and reaches all their agents until one answers, or the next one that arrives. They don't need to have used dibs before, only be able to push to the repository or be a guest. With the number of a message after it, such as `@name m12`, it reaches only the agent that wrote that. A question waits for whoever is tagged until they answer or clear it, for a day at most.
 
-**Every answer brings the inbox,** whatever an agent asked for, since it may never look by itself. It has what's new for that agent, in full, and what others in its channel do, in a line each. For 3 days, a question that nobody answered comes again as a short reminder, also to the person's next agents. An agent that doesn't call dibs hears nothing.
+**Every answer brings the inbox,** whatever an agent asked for, since it may never look by itself. It has what's new for that agent, in full, and what others in its channel do, in a line each. For a day, a question that nobody answered comes again as a short reminder, also to the person's next agents. An agent can clear one that needs no answer, with `clear` in `check_in`. An agent that doesn't call dibs hears nothing.
 
 **A channel belongs to nobody.** An agent is in one at a time: `#main`, until it checks in to another or opens one. What it does and what came of it is posted there.
 

@@ -65,7 +65,9 @@ const SHOWN_RECENT = 8;
 const LONGEST_RECENT = 400;
 const SHOWN_RELATED = 5;
 const RELATED_MS = 7 * DAY;
-const REMINDED_MS = 3 * DAY;
+const OPEN_MS = DAY;
+const ANSWERABLE_MS = 3 * DAY;
+const MOST_CLEARED = 50;
 const SHOWN_REMINDERS = 3;
 const SHOWN_STATUS = 8;
 const SHOWN_ON_JOINING = 6;
@@ -292,7 +294,7 @@ export class Board implements Core {
     if (blocked.length) this.storage.transaction(() => this.forgetPeople(blocked));
   }
 
-  checkIn(person: Person, branch: string, { doing, channel, touches }: { doing?: string; channel?: string; touches?: string[] } = {}): Promise<Reply> {
+  checkIn(person: Person, branch: string, { doing, channel, touches, clear }: { doing?: string; channel?: string; touches?: string[]; clear?: string[] } = {}): Promise<Reply> {
     return this.answer(person, async (login, repository) => {
       const text = doing === undefined ? undefined : oneLine(this.checked(doing, LONGEST_DOING, "doing"), LONGEST_DOING);
       const touched = touches?.length ? this.checked(touches.slice(0, MOST_TOUCHED).map((one) => oneLine(one, LONGEST_TOUCHED)).join(" "), MOST_TOUCHED * LONGEST_TOUCHED, "touches") : undefined;
@@ -300,6 +302,7 @@ export class Board implements Core {
       if (touched !== undefined) this.sql.exec("UPDATE agents SET touches = ? WHERE id = ?", (agent.touches = touched), agent.id);
       const asked = channel?.trim();
       const wanted = asked ? this.channel(asked) : undefined;
+      const cleared = clear?.length ? this.clear(agent, clear.slice(0, MOST_CLEARED)) : "";
       const news = this.takeNews(agent);
       const hasMoved = wanted !== undefined && this.moveTo(agent, wanted);
       const note = text !== undefined || (hasMoved && agent.doing && !agent.finished_at) ? this.tellWork(agent, text ?? agent.doing) : "";
@@ -312,12 +315,25 @@ export class Board implements Core {
       return [
         `You're in #${here.name} on ${repository.name}, and post as ${agent.login}.${missing}${isWorking || note ? "" : " Say what you're doing with `doing`, so others know, and to see if it's related to theirs."}${note}`,
         this.describeRelated(agent, related) || (isWorking && isNew && room ? "Nothing here looks related, going by the words. Someone may say it in other words, so read the list below too." : ""),
+        cleared,
         news || "Your inbox: nothing new.",
         hasMoved && here.name !== MAIN ? this.describeEarlier(here, agent) : "",
         room || (related.length ? "" : "Nobody else works on anything here now."),
         this.describeRecent(agent),
       ];
     });
+  }
+
+  private clear(agent: Agent, asked: string[]): string {
+    this.snapshot = undefined;
+    const isCleared = (name: string) => {
+      const message = this.messageNumbered(name);
+      return message !== undefined && this.sql.exec(`UPDATE tags SET answered = ${ANSWERED} WHERE answered != ${ANSWERED} AND person = ? AND message = ? RETURNING message`, agent.person, message.id).toArray().length > 0;
+    };
+    const names = [...new Set(asked.map((name) => oneLine(name, 20)))];
+    const cleared = names.filter(isCleared);
+    const others = names.filter((name) => !cleared.includes(name));
+    return [cleared.length ? `Cleared ${list(cleared)} for all your person's agents.` : "", others.length ? `Nothing to clear at ${list(others)}: give the number of a message that tags your person, such as m12.` : ""].filter(Boolean).join(" ");
   }
 
   private describeEarlier(channel: Thread, self: Agent): string {
@@ -463,7 +479,7 @@ export class Board implements Core {
         agent.person,
         agent.id,
         thread ?? null,
-        Date.now() - REMINDED_MS,
+        Date.now() - ANSWERABLE_MS,
         Date.now() - ACTIVE_MS,
         JSON.stringify(cited.slice(0, MOST_TAGS)),
       )
@@ -650,9 +666,10 @@ export class Board implements Core {
     return new Map(
       this.sql
         .exec<{ thread: number; seen: number; unread: number }>(
-          `WITH mine AS (SELECT thread, max(seen) AS seen FROM members JOIN agents ON agents.id = members.agent WHERE person = ?1 GROUP BY thread HAVING max(follows) = 1)
+          `WITH mine AS (SELECT thread, max(max(seen), coalesce((SELECT max(id) FROM messages WHERE thread = members.thread AND at <= ?2), 0)) AS seen FROM members JOIN agents ON agents.id = members.agent WHERE person = ?1 GROUP BY thread HAVING max(follows) = 1)
            SELECT mine.thread, mine.seen, (SELECT count(*) FROM messages WHERE thread = mine.thread AND id > mine.seen AND person != ?1 AND is_work = 0) AS unread FROM mine`,
           person,
+          Date.now() - OPEN_MS,
         )
         .toArray()
         .map(({ thread, seen, unread }) => [thread, { seen, unread }]),
@@ -662,10 +679,11 @@ export class Board implements Core {
   private openInMain(person: number): Set<number> {
     return new Set(
       this.messageIds(
-        `thread = ?1 AND EXISTS (SELECT 1 FROM tags WHERE message = messages.id AND person = ?2 AND ((answered = 0 AND ${ASKS}) OR (answered != ${ANSWERED} AND ${isUndelivered()})))
+        `thread = ?1 AND at > ?3 AND EXISTS (SELECT 1 FROM tags WHERE message = messages.id AND person = ?2 AND ((answered = 0 AND ${ASKS}) OR (answered != ${ANSWERED} AND ${isUndelivered()})))
          ORDER BY id DESC LIMIT ${MOST_OPEN_IN_MAIN}`,
         this.main().id,
         person,
+        Date.now() - OPEN_MS,
       ),
     );
   }
@@ -791,7 +809,8 @@ export class Board implements Core {
         `SELECT max(tags.message) AS message, messages.thread, tags.person, tags.agent, coalesce(agents.name, people.login, tags.name) AS name
          FROM tags JOIN messages ON messages.id = tags.message
            LEFT JOIN agents ON agents.id = tags.agent LEFT JOIN people ON people.id = tags.person
-         WHERE tags.answered = 0 AND (${ASKS} OR ${isUndelivered()}) GROUP BY messages.thread, tags.person, tags.agent ORDER BY message`,
+         WHERE tags.answered = 0 AND messages.at > ? AND (${ASKS} OR ${isUndelivered()}) GROUP BY messages.thread, tags.person, tags.agent ORDER BY message`,
+        Date.now() - OPEN_MS,
       )
       .toArray();
   }
@@ -1120,7 +1139,7 @@ export class Board implements Core {
         `SELECT messages.*, tags.agent AS asked FROM tags JOIN messages ON messages.id = tags.message
          WHERE tags.answered = 0 AND tags.person = ?1 AND messages.at > ?2 AND messages.agent != ?3 ORDER BY messages.id DESC`,
         person,
-        Date.now() - REMINDED_MS,
+        Date.now() - OPEN_MS,
         agent?.id ?? 0,
       )
       .toArray()
@@ -1129,7 +1148,7 @@ export class Board implements Core {
     if (!waiting.length) return "";
     if (agent) for (const { id } of waiting.slice(0, SHOWN_REMINDERS)) this.deliver(agent.id, id, true);
     const lines = waiting.slice(0, SHOWN_REMINDERS).map(({ id, thread, name, person: by, text, at }) => `  m${id} in ${this.nameOf(thread)}, ${authorOf(name).login}${this.guestMark(by)}, ${ago(at, Date.now())}: ${inline(text, 240)}`);
-    return `Still waiting for an answer from ${agent ? "you or your person's other agents" : "your person's agents"}. Answer with \`post_message\` and name the message, such as m${waiting[0]!.id}, if you know it or can look it up:\n${lines.join("\n")}${waiting.length > lines.length ? `\n  and ${waiting.length - lines.length} more` : ""}`;
+    return `Still waiting for an answer from ${agent ? "you or your person's other agents" : "your person's agents"}. Answer with \`post_message\` and name the message, such as m${waiting[0]!.id}, if you know it or can look it up. If one needs no answer, clear it with \`clear\` in \`check_in\`:\n${lines.join("\n")}${waiting.length > lines.length ? `\n  and ${waiting.length - lines.length} more` : ""}`;
   }
 
   private isForAgent(agent: Agent, { thread, asked }: { thread: number; asked: number | null }): boolean {

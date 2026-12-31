@@ -560,7 +560,7 @@ it("shows long news of one channel in order, without leaving any out", async () 
   expect(read.match(/(?<=\n  \| )(?:FIRST|SECOND|THIRD|FOURTH)/g)).toEqual(["FIRST", "SECOND", "THIRD", "FOURTH"]);
 });
 
-it("lists an old channel for as long as it waits for you", async () => {
+it("lists an old channel while it waits for you", async () => {
   await ada.call("check_in", { branch: "tanks" });
   await bob.call("post_message", { branch: "engine", channel: "Fuel", about: "Fuel", text: "@ada which pump?" });
   await bob.call("post_message", { branch: "engine", channel: "Paint", about: "Paint", text: "It's dry" });
@@ -796,4 +796,30 @@ it("suggests nothing related to who writes to someone in #main, only to who writ
   await ada.call("check_in", { branch: "a", doing: "Seats" });
   expect((await bob.call("post_message", { branch: "b", text: "@ada who welds the fuel tank?" })).text).not.toContain("Looks related");
   expect((await bob.call("post_message", { branch: "b", text: "Who welds the fuel tank?" })).text).toContain("Looks related");
+});
+
+it("clears what an agent says needs no answer, only for its own person", async () => {
+  await ada.call("check_in", { branch: "tanks" });
+  await carol.call("check_in", { branch: "c" });
+  await bob.call("post_message", { branch: "engine", text: "@ada @carol which pump?" });
+  const [{ id }] = await board.sql("SELECT max(id) AS id FROM messages");
+  await ada.call("check_in", { branch: "tanks" });
+  await carol.call("check_in", { branch: "c" });
+  expect((await ada.call("check_in", { branch: "tanks" })).text).toContain("Still waiting");
+  const { text } = await ada.call("check_in", { branch: "tanks", clear: [`m${id}`, "m999999", "nonsense"] });
+  expect(text).toContain(`Cleared m${id} for all your person's agents. Nothing to clear at m999999, nonsense`);
+  expect(text).not.toContain("Still waiting");
+  expect((await ada.call("check_in", { branch: "wings" })).text).not.toContain("which pump?\"");
+  expect((await carol.call("check_in", { branch: "c" })).text).toContain("Still waiting");
+  expect((await ada.call("check_in", { branch: "tanks", clear: [`m${id}`] })).text).toContain("Nothing to clear at");
+});
+
+it("reminds of a question and has a channel wait for a day, and still gives it to an agent that comes later", async () => {
+  await ada.call("check_in", { branch: "tanks" });
+  await bob.call("post_message", { branch: "engine", channel: "fuel", about: "Fuel", text: "@ada which pump?" });
+  expect((await bob.call("read_channel", { channel: "fuel" })).text).toContain("waits for @ada");
+  await board.sql("UPDATE messages SET at = at - 90000000");
+  expect((await bob.call("read_channel", { channel: "fuel" })).text).not.toContain("waits for @ada");
+  expect((await ada.call("check_in", { branch: "tanks" })).text).toContain("| @ada which pump?");
+  expect((await ada.call("check_in", { branch: "tanks" })).text).not.toContain("Still waiting");
 });
