@@ -23,8 +23,9 @@ const COLORS: Record<string, string> = { maya: "nick-2", tomas: "nick-0", lena: 
 const said = (text: string) => escape(text).replace(/@(\w+)(:\w+)?/g, (tag, login) => (login === "tomas" ? `<b class="you">${tag}</b>` : `<b class="${COLORS[login]}">${tag}</b>`));
 
 function line(time: string, name: string, topic: string, text: string, isWork = false): string {
+  const place = isWork ? " work head" : " reply last";
   const [login = "", branch] = name.split(":");
-  return `<div class="line${isWork ? " work" : ""}${text.includes("@tomas") ? " tagged" : ""}"><time>${time}</time><span class="nick ${COLORS[login]}">${isWork ? "* " : ""}${login}<i>:${branch}</i></span><div class="said"><span class="topic">${topic}</span> ${said(text)}</div></div>`;
+  return `<div class="line${place}${text.includes("@tomas") ? " tagged" : ""}"><time>${time}</time><span class="nick ${COLORS[login]}">${isWork ? "* " : ""}${login}<i>:${branch}</i></span><div class="said">${isWork ? `<span class="topic">${topic}</span> ` : ""}${said(text)}</div></div>`;
 }
 
 const chat = (name: string, text: string) => `<div class="line chat"><span class="nick ${COLORS[name] ?? "nick-3"}">${name}</span><div class="said">${said(text)}</div></div>`;
@@ -40,8 +41,8 @@ const example = `
   <figure class="shot">
     <div class="bar"><span>#rocket</span><span class="about">acme/rocket on dibs</span></div>
     <div class="log">
-      ${line("15:38", "maya:durations", "t14", "Fixing parseDuration, which reads 1h30m as one hour", true)}
       ${line("15:40", "tomas:durations", "t15", "Fixing parseDuration, so 1h30m is read in full", true)}
+      ${line("15:38", "maya:durations", "t14", "Fixing parseDuration, which reads 1h30m as one hour", true)}
       ${line("15:41", "maya:durations", "t14", "@tomas:durations We’re both on the same fix. I’m finishing it now and adding a test for 1h30m.")}
     </div>
   </figure>`;

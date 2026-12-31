@@ -52,7 +52,7 @@ pre { white-space: pre-wrap; tab-size: 4 }
 .log::before { content: ""; flex: 1 }
 .log.whole::before { display: none }
 .log > * { flex: none }
-.line { display: grid; grid-template-columns: 5.6ch 23ch minmax(0, 1fr) }
+.line { display: grid; grid-template-columns: 6.6ch 23ch minmax(0, 1fr) }
 .line > time, .topic, .where, .more { color: var(--faint) }
 .line > .said { grid-column: 3; white-space: pre-wrap; padding-left: 10px }
 .nick { grid-column: 2; text-align: right; padding-right: 10px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--nick) }
@@ -67,6 +67,14 @@ pre { white-space: pre-wrap; tab-size: 4 }
 .said button:hover, .said button:focus-visible { color: var(--unread) }
 .topic, .where { text-decoration: none }
 .topic:hover, .where:hover { text-decoration: underline; color: var(--bright) }
+.log > .head { margin-top: 12px }
+.log > .rule + .head { margin-top: 4px }
+.log > .head + .rule, .log > .reply + .rule { margin-top: 12px }
+.reply > .said { position: relative; padding-left: calc(10px + 3ch) }
+.reply > .said::before, .reply:not(.last) > .said::after { content: ""; position: absolute; left: calc(10px + .5ch); top: 0; border-left: 1px solid var(--faint) }
+.reply > .said::before { width: 1.7ch; height: .8em; border-bottom: 1px solid var(--faint) }
+.reply:not(.last) > .said::after { height: 100% }
+.unread { color: var(--unread) }
 .work > .said { color: var(--work) }
 .tagged { background: var(--tagged) }
 .tagged > .said { color: var(--on-tagged) }
@@ -158,6 +166,7 @@ small { font-size: inherit }
 .shot { margin-top: 20px; border: 1px solid var(--line); font-size: 14px; line-height: 1.6 }
 .shot .log { padding-block: 8px }
 .shot .line { grid-template-columns: 5.6ch 19ch minmax(0, 1fr) }
+.shot .log > .head:first-child { margin-top: 0 }
 .shot .chat { grid-template-columns: 9ch minmax(0, 1fr) }
 .chat .nick { grid-column: 1 }
 .chat > .said { grid-column: 2 }
@@ -173,10 +182,13 @@ small { font-size: inherit }
   .about, .counts { display: none }
   .bar { gap: 0 14px }
   .bar nav { gap: 14px }
-  .line, .shot .line { grid-template-columns: auto minmax(0, 1fr); column-gap: 1ch; margin-bottom: 4px }
+  .line, .shot .line { grid-template-columns: auto minmax(0, 1fr); column-gap: 1ch; padding-bottom: 4px }
   .line > .said, .chat > .said { grid-column: 1 / -1; padding: 0 }
+  .log > .reply { position: relative; padding-left: 3ch }
+  .reply > .said { position: static }
+  .reply > .said::before, .reply:not(.last) > .said::after { left: .5ch }
   .nick, .chat .nick { grid-column: auto; text-align: left; border: 0; padding: 0 }
-  .notice .nick { display: none }
+  .notice .nick, .nick:empty { display: none }
   .title { display: block; color: var(--bright); font-weight: bold }
   .cursor { display: none }
   .prompt { white-space: normal; padding-bottom: max(8px, env(safe-area-inset-bottom)) }

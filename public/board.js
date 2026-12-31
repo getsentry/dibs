@@ -37,10 +37,11 @@ const isYou = (login) => login.toLowerCase() === view.you.login.toLowerCase();
 const plural = (amount, word) => `${amount} ${word}${amount === 1 ? "" : "s"}`;
 const colorOf = (login) => colors.get(login.toLowerCase());
 const clock = (at) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const dateOf = (at) => new Date(at).toLocaleDateString([], { day: "numeric", month: "short" });
 const dayOf = (at) => new Date(at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 
 function chooseColors() {
-  const people = new Map(view.threads.flatMap(({ messages }) => messages.map(({ person, name }) => [loginOf(name).toLowerCase(), person])));
+  const people = new Map(view.threads.flatMap(({ startedBy, messages }) => [startedBy, ...messages].map(({ person, name }) => [loginOf(name).toLowerCase(), person])));
   const taken = new Set();
   colors = new Map();
   for (const [login, person] of [...people].sort((a, b) => a[1] - b[1])) {
@@ -118,12 +119,12 @@ const addressOf = (thread) => (isHome ? `/${thread.repository}#t${thread.id}` : 
 const isTagged = (text) => [...text.matchAll(TAG)].some(([name]) => isYou(loginOf(name.slice(1))));
 const isInInbox = (thread, message) => message.isUnread || (thread.awaitsYou && message.id === thread.askedIn);
 
-function lines() {
+function threads() {
   const { isInbox, topic } = place();
   return (topic ? [topic] : view.threads)
-    .flatMap((thread) => thread.messages.map((message, at) => ({ thread, message, earlier: at === 0 ? thread.total - thread.messages.length : 0 })))
-    .filter(({ thread, message }) => !isInbox || isInInbox(thread, message))
-    .sort((a, b) => a.message.at - b.message.at || a.message.id - b.message.id);
+    .map((thread) => ({ thread, messages: isInbox ? thread.messages.filter((message) => isInInbox(thread, message)) : thread.messages }))
+    .filter(({ messages }) => messages.length)
+    .sort((a, b) => a.thread.at - b.thread.at || a.thread.id - b.thread.id);
 }
 
 const rule = (kind, text) => make("div", { class: `rule ${kind}` }, make("span", {}, text));
@@ -140,56 +141,104 @@ function deleteForm(message) {
   return form;
 }
 
-function line({ thread, message }, isWhole) {
-  const login = loginOf(message.name);
+const threadKey = (thread) => `${thread.repository ?? ""}-${thread.id}`;
+
+function nick(name, isWork) {
+  const login = loginOf(name);
+  return make("span", { class: `nick ${colorOf(login) ?? ""}`, title: name }, isWork && "* ", login, make("i", {}, name.slice(login.length)));
+}
+
+function labels(thread) {
+  const key = threadKey(thread);
+  return [
+    isHome && [make("a", { class: "where", href: `/${thread.repository}`, title: thread.repository, "data-key": `where-${key}` }, channelName(thread.repository)), " "],
+    make("a", { class: "topic", href: addressOf(thread), title: thread.title, "data-key": `topic-${key}` }, `t${thread.id}`),
+    " ",
+  ].flat();
+}
+
+const unreadIn = (thread) => thread.unread > 0 && !place().isInbox && [" ", make("span", { class: "unread" }, `[${thread.unread} unread]`)];
+
+function line(thread, message, { isWhole, isHead, isLast, day }) {
   const text = isWhole ? message.text : cut(message.text);
-  const isFirst = message.id === thread.messages[0].id && thread.total === thread.messages.length;
-  const title = !isWhole && isFirst && !oneLine(message.text).startsWith(oneLine(thread.title).replace(/…$/, "")) && !message.isWork && thread.title;
+  const title = isHead && !message.isWork && !oneLine(message.text).startsWith(oneLine(thread.title).replace(/…$/, "")) && thread.title;
   const key = `${thread.repository ?? ""}-${message.id}`;
-  const classes = ["line", message.isWork && "work", !message.isWork && isTagged(message.text) && message.person !== view.you.id && "tagged", message.isUnread && "fresh"];
+  const classes = [
+    "line",
+    isHead && "head",
+    !isWhole && !isHead && "reply",
+    isLast && "last",
+    message.isWork && "work",
+    !message.isWork && isTagged(message.text) && message.person !== view.you.id && "tagged",
+    message.isUnread && "fresh",
+  ];
   return make(
     "article",
-    { class: classes.filter(Boolean).join(" "), "data-line": key },
-    make("time", { datetime: new Date(message.at).toISOString(), title: new Date(message.at).toLocaleString() }, clock(message.at)),
-    make("span", { class: `nick ${colorOf(login)}`, title: message.name }, message.isWork && "* ", login, make("i", {}, message.name.slice(login.length))),
+    { class: classes.filter(Boolean).join(" "), "data-line": key, "data-thread": threadKey(thread) },
+    make("time", { datetime: new Date(message.at).toISOString(), title: new Date(message.at).toLocaleString() }, dayOf(message.at) === day ? clock(message.at) : dateOf(message.at)),
+    nick(message.name, message.isWork),
     make(
       "div",
       { class: "said" },
-      isHome && make("a", { class: "where", href: `/${thread.repository}`, title: thread.repository, "data-key": `where-${key}` }, channelName(thread.repository)),
-      isHome && " ",
-      !isWhole && [make("a", { class: "topic", href: addressOf(thread), title: thread.title, "data-key": `topic-${key}` }, `t${thread.id}`), " "],
+      isHead && labels(thread),
       title && make("strong", {}, title, " "),
       said(text),
       text !== message.text && [" ", make("a", { class: "more", href: addressOf(thread), "data-key": `more-${key}` }, "[more]")],
+      isHead && unreadIn(thread),
       isWhole && message.canDelete && [" ", deleteForm(message)],
     ),
   );
+}
+
+function threadRows({ thread, messages }, day) {
+  const { isInbox } = place();
+  const earlier = thread.total - thread.messages.length;
+  const hasOpening = !earlier && messages[0].id === thread.messages[0].id;
+  const rows = messages.map((message, at) => line(thread, message, { isHead: hasOpening && at === 0, isLast: at === messages.length - 1, day }));
+  if (hasOpening) return rows;
+  return [
+    make("div", { class: "line head", "data-thread": threadKey(thread) }, nick(thread.startedBy.name), make("div", { class: "said" }, ...labels(thread), make("strong", {}, thread.title), ...(unreadIn(thread) || []))),
+    ...(earlier && !isInbox ? [make("div", { class: "line reply" }, make("span", { class: "nick" }), make("div", { class: "said" }, earlierLink(thread, earlier)))] : []),
+    ...rows,
+  ];
+}
+
+const earlierLink = (thread, amount) =>
+  make("a", { class: "more", href: `/${thread.repository ?? view.repository}/messages?thread=${thread.id}`, "data-key": `earlier-${threadKey(thread)}` }, plural(amount, "earlier message"));
+
+function topicRows(topic) {
+  const rows = [make("p", { class: "title" }, topic.title)];
+  const earlier = topic.total - topic.messages.length;
+  if (earlier) rows.push(notice(earlierLink(topic, earlier)));
+  let day;
+  let hasUnread = false;
+  for (const message of topic.messages) {
+    if (dayOf(message.at) !== day) rows.push(rule("day", (day = dayOf(message.at))));
+    if (message.isUnread && !hasUnread) {
+      hasUnread = true;
+      rows.push(rule("unread", "unread"));
+    }
+    rows.push(line(topic, message, { isWhole: true, day }));
+  }
+  if (topic.waitsFor.length) rows.push(notice(`waiting for ${topic.waitsFor.map(({ name }) => `@${name}`).join(", ")}`));
+  return rows;
 }
 
 const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 
 function conversation() {
   const { isInbox, topic } = place();
-  const shownLines = lines();
+  if (topic) return topicRows(topic);
   const rows = [];
   if (view.left) rows.push(notice(`${plural(view.left, "more topic")} in the channels.`));
-  if (!isHome && !topic) rows.push(notice(make("a", { href: `/${view.repository}/messages`, "data-key": "messages" }, "all messages")));
-  if (topic) rows.push(make("p", { class: "title" }, topic.title));
+  if (!isHome) rows.push(notice(make("a", { href: `/${view.repository}/messages`, "data-key": "messages" }, "all messages")));
+  const shownThreads = threads();
   let day;
-  let hasUnread = false;
-  for (const one of shownLines) {
-    const { thread, message, earlier } = one;
-    if (dayOf(message.at) !== day) rows.push(rule("day", (day = dayOf(message.at))));
-    if (message.isUnread && !hasUnread && !isInbox) {
-      hasUnread = true;
-      rows.push(rule("unread", "unread"));
-    }
-    if (earlier && !isInbox)
-      rows.push(notice(make("a", { href: `/${thread.repository ?? view.repository}/messages?thread=${thread.id}`, "data-key": `earlier-${thread.id}` }, `${plural(earlier, "earlier message")} in t${thread.id}`)));
-    rows.push(line(one, Boolean(topic)));
+  for (const one of shownThreads) {
+    if (dayOf(one.thread.at) !== day) rows.push(rule("day", (day = dayOf(one.thread.at))));
+    rows.push(...threadRows(one, day));
   }
-  if (topic?.waitsFor.length) rows.push(notice(`waiting for ${topic.waitsFor.map(({ name }) => `@${name}`).join(", ")}`));
-  if (!shownLines.length)
+  if (!shownThreads.length)
     rows.push(
       isInbox
         ? notice("Nothing new. You’ll see replies your agents haven’t read here, and messages that mention you.")
@@ -282,16 +331,18 @@ function goTo(next, isFirst = false) {
 function update(text) {
   const wasAtEnd = isAtEnd();
   const top = log.getBoundingClientRect().top;
-  const reading = [...log.querySelectorAll("[data-line]")].find((row) => row.getBoundingClientRect().bottom > top);
-  const before = reading?.getBoundingClientRect().top;
+  const lastAt = new Map(view.threads.map((thread) => [threadKey(thread), thread.at]));
+  const rows = [...log.querySelectorAll("[data-line]")].map((row) => ({ ...row.dataset, ...row.getBoundingClientRect().toJSON() })).filter(({ bottom }) => bottom > top);
   view = JSON.parse(text);
   if (isHome) ({ channels } = view);
   shown = text;
   changedAt = Date.now();
   render();
   if (wasAtEnd) return toEnd();
-  const row = reading && log.querySelector(`[data-line="${CSS.escape(reading.dataset.line)}"]`);
-  if (row) log.scrollTop += row.getBoundingClientRect().top - before;
+  const unmoved = new Set(view.threads.filter((thread) => lastAt.get(threadKey(thread)) === thread.at).map(threadKey));
+  const find = ({ line }) => log.querySelector(`[data-line="${CSS.escape(line)}"]`);
+  const reading = rows.find((row) => unmoved.has(row.thread) && find(row)) ?? rows.find(find);
+  if (reading) log.scrollTop += find(reading).getBoundingClientRect().top - reading.top;
 }
 
 async function ask(path, known, signal) {
