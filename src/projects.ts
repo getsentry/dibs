@@ -1,7 +1,7 @@
 import type { Refusal } from "./access.ts";
 import type { Env } from "./env.ts";
 import type { Repository } from "./github.ts";
-import type { Channel, HomeView } from "./view.ts";
+import type { Channel, HomeView, ProjectOverview } from "./view.ts";
 
 const MOST_PEEKED = 12;
 const MOST_OVERVIEWED = 24;
@@ -24,20 +24,28 @@ export async function listProjects(env: Env, person: number): Promise<{ projects
 
 export async function overviewOf(env: Env, you: { id: number; login: string }): Promise<HomeView> {
   const { repositories, hidden } = await overviewed(env, you.id);
-  const found = await Promise.all(
-    repositories.map(async (repository) => ({ name: repository.name, seen: await openTo(env, you.id, repository, await env.boardOf(repository.id).overview(you.id)) })),
-  );
-  const open = found.flatMap(({ name, seen }) => (seen === undefined ? [] : [{ repository: name, threads: seen === "unavailable" ? [] : seen.threads }]));
+  const found = await Promise.all(repositories.map(async (repository) => ({ repository, seen: await openTo(env, you.id, repository, await overviewIn(env, repository.id, you.id)) })));
+  const open = found.flatMap(({ repository, seen }) => (seen === undefined ? [] : [{ ...(seen === "unavailable" ? { inbox: 0, left: 0, threads: [] } : seen), repository: repository.name }]));
+  const threads = open
+    .flatMap(({ repository, threads }) => threads.map((thread) => ({ ...thread, repository })))
+    .sort((a, b) => Number(b.inbox > 0) - Number(a.inbox > 0) || b.at - a.at);
   return {
     you,
-    channels: open.map(({ repository, threads }) => ({ repository, inbox: threads.reduce((sum, { inbox }) => sum + inbox, 0) })),
+    channels: open.map(({ repository, inbox }) => ({ repository, inbox })),
     hidden,
-    missing: found.flatMap(({ name, seen }) => (seen === "unavailable" ? [name] : [])),
-    threads: open
-      .flatMap(({ repository, threads }) => threads.map((thread) => ({ ...thread, repository })))
-      .sort((a, b) => Number(b.inbox > 0) - Number(a.inbox > 0) || b.at - a.at)
-      .slice(0, MOST_THREADS),
+    left: open.reduce((sum, { left }) => sum + left, 0) + Math.max(0, threads.length - MOST_THREADS),
+    missing: found.flatMap(({ repository, seen }) => (seen === "unavailable" ? [repository.name] : [])),
+    threads: threads.slice(0, MOST_THREADS),
   };
+}
+
+async function overviewIn(env: Env, id: number, person: number): Promise<ProjectOverview | { refused: Refusal | "too_often" }> {
+  try {
+    return await env.boardOf(id).overview(person);
+  } catch (error) {
+    console.error("overview_failed", id, error);
+    return { refused: "github_unavailable" };
+  }
 }
 
 export async function channelsOf(env: Env, person: number): Promise<Channel[]> {

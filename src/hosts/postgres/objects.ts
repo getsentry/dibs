@@ -109,7 +109,6 @@ export class PostgresObjects<Of extends Core> {
     kept.isLoaded = false;
     kept.database.load(saved?.data ?? undefined);
     kept.core.reload();
-    kept.database.markSaved();
     kept.version = saved?.version ?? null;
     kept.alarmAt = kept.savedAlarmAt = saved?.alarm_at == null ? null : Number(saved.alarm_at);
     kept.isLoaded = true;

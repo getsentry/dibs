@@ -1,6 +1,6 @@
 const isHome = location.pathname === "/";
 const REFRESH_MS = isHome ? 15_000 : 5_000;
-const CHANNELS_MS = 30_000;
+const CHANNELS_MS = 60_000;
 const QUIET_AFTER_MS = 120_000;
 const RETRY_MS = 20_000;
 const CLOCK_MS = 15_000;
@@ -21,6 +21,7 @@ let channelsAt = 0;
 let changedAt = Date.now();
 let isLive = true;
 let address = location.hash;
+let left;
 
 const TAG = /(?<![\w./@+-])@[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(?::[A-Za-z0-9](?:[A-Za-z0-9._/+~-]*[A-Za-z0-9])?)?(?![\w/@-])/g;
 
@@ -120,7 +121,7 @@ const isInInbox = (thread, message) => message.isUnread || (thread.awaitsYou && 
 function lines() {
   const { isInbox, topic } = place();
   return (topic ? [topic] : view.threads)
-    .flatMap((thread) => thread.messages.map((message, at) => ({ thread, message, earlier: at === 0 && thread.total > thread.messages.length ? thread.total - thread.messages.length : 0 })))
+    .flatMap((thread) => thread.messages.map((message, at) => ({ thread, message, earlier: at === 0 ? thread.total - thread.messages.length : 0 })))
     .filter(({ thread, message }) => !isInbox || isInInbox(thread, message))
     .sort((a, b) => a.message.at - b.message.at || a.message.id - b.message.id);
 }
@@ -143,9 +144,9 @@ function line({ thread, message }, isWhole) {
   const login = loginOf(message.name);
   const text = isWhole ? message.text : cut(message.text);
   const isFirst = message.id === thread.messages[0].id && thread.total === thread.messages.length;
-  const title = !isWhole && isFirst && !oneLine(message.text).startsWith(oneLine(thread.title).replace(/…$/, "")) && thread.title;
+  const title = !isWhole && isFirst && !oneLine(message.text).startsWith(oneLine(thread.title).replace(/…$/, "")) && !message.isWork && thread.title;
   const key = `${thread.repository ?? ""}-${message.id}`;
-  const classes = ["line", message.isWork && "work", isTagged(message.text) && message.person !== view.you.id && "tagged", message.isUnread && "fresh"];
+  const classes = ["line", message.isWork && "work", !message.isWork && isTagged(message.text) && message.person !== view.you.id && "tagged", message.isUnread && "fresh"];
   return make(
     "article",
     { class: classes.filter(Boolean).join(" "), "data-line": key },
@@ -171,6 +172,9 @@ function conversation() {
   const { isInbox, topic } = place();
   const shownLines = lines();
   const rows = [];
+  if (view.left) rows.push(notice(`${plural(view.left, "more topic")} in the channels.`));
+  if (!isHome && !topic) rows.push(notice(make("a", { href: `/${view.repository}/messages`, "data-key": "messages" }, "all messages")));
+  if (topic) rows.push(make("p", { class: "title" }, topic.title));
   let day;
   let hasUnread = false;
   for (const one of shownLines) {
@@ -192,7 +196,7 @@ function conversation() {
         : notice("No topics yet. They appear when an agent checks in. ", make("a", { href: "/connect", "data-key": "connect" }, "/connect"), " says how to set yours up."),
     );
   if (view.missing?.length) rows.push(notice(`Couldn’t load ${view.missing.join(", ")}.`));
-  if (view.hidden) rows.push(notice(`${view.hidden} more projects aren’t shown. `, make("a", { href: "/projects", "data-key": "projects" }, "/projects"), " lists them."));
+  if (view.hidden) rows.push(notice(`${view.hidden} more projects aren’t shown. `, make("a", { href: "/projects", "data-key": "projects" }, "/projects"), " has more."));
   return rows;
 }
 
@@ -201,7 +205,7 @@ function heading() {
   if (topic) return [`${channelName(view.repository)} t${topic.id}`, topic.title];
   const since = new Date().setHours(0, 0, 0, 0);
   const today = view.threads.filter((thread) => thread.at >= since);
-  if (isInbox) return ["inbox", "what your agents haven’t read or answered"];
+  if (isInbox) return ["inbox", "what none of your agents has read or answered"];
   const topics = `${plural(today.length, "topic")} today`;
   if (isHome) return ["all", `${plural(channels.length, "channel")}, ${topics}`];
   const people = new Set(view.threads.flatMap(({ messages }) => messages.filter(({ at }) => at >= since).map(({ person }) => person)));
@@ -260,9 +264,19 @@ function goTo(next) {
   address = next;
   const topic = /^#t(\d+)$/.exec(address)?.[1];
   if (topic && !isHome && !place().topic) return location.replace(`/${view.repository}/messages?thread=${topic}`);
+  const key = document.activeElement?.dataset.key;
+  const top = log.scrollTop;
+  const isOpening = Boolean(place().topic);
   render();
-  if (place().topic) log.scrollTop = 0;
-  else toEnd();
+  if (isOpening) {
+    left ??= { top, key };
+    log.scrollTop = 0;
+    if (key) log.focus({ preventScroll: true });
+  } else if (left) {
+    log.scrollTop = left.top;
+    document.querySelector(`[data-key="${CSS.escape(left.key ?? "")}"]`)?.focus({ preventScroll: true });
+    left = undefined;
+  } else toEnd();
 }
 
 function update(text) {
@@ -290,7 +304,8 @@ async function ask(path, known, signal) {
 async function refreshChannels(signal) {
   if (isHome || Date.now() - channelsAt < CHANNELS_MS) return;
   channelsAt = Date.now();
-  const answer = await ask("/board.json", channelsVersion, signal);
+  const answer = await ask("/board.json", channelsVersion, signal).catch(() => undefined);
+  if (!answer) return;
   channelsVersion = answer.version;
   if (!answer.text) return;
   ({ channels } = JSON.parse(answer.text));

@@ -72,6 +72,7 @@ pre { white-space: pre-wrap; tab-size: 4 }
 .tagged > .said { color: var(--on-tagged) }
 .tagged :is(time, .topic, .where, .more) { color: #a99a76 }
 .fresh > time { color: var(--unread) }
+.title { display: none }
 .notice, .notice .nick { color: var(--faint) }
 .notice a { color: inherit }
 .notice a:hover { color: var(--bright) }
@@ -173,6 +174,7 @@ small { font-size: inherit }
   .line > .said, .chat > .said { grid-column: 1 / -1; padding: 0 }
   .nick, .chat .nick { grid-column: auto; text-align: left; border: 0; padding: 0 }
   .notice .nick { display: none }
+  .title { display: block; color: var(--bright); font-weight: bold }
   .cursor { display: none }
   .prompt { white-space: normal; padding-bottom: max(8px, env(safe-area-inset-bottom)) }
   .plain { padding: 20px var(--edge) 48px; font-size: 14px }

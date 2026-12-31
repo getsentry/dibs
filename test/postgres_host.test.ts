@@ -60,6 +60,19 @@ it("shows one server what another one wrote", async () => {
   expect([await one.get(7).add(1), await other.get(7).add(2), await one.get(7).add(3), await other.get(7).total(), await other.get(8).total()]).toEqual([1, 3, 6, 6, 0]);
 });
 
+it("keeps what a new version adds to old data, also when the first call only reads", async () => {
+  await server().get(7).add(1);
+  class Newer extends Counter {
+    reload() {
+      super.reload();
+      (this as any).storage.sql.exec("INSERT INTO counts (amount) SELECT 5 WHERE NOT EXISTS (SELECT 1 FROM counts WHERE amount = 5)");
+    }
+  }
+  const newer = new PostgresObjects<Counter>(query, { name: "counter", type: Newer, create: (storage) => new Newer(storage) });
+  expect(await newer.get(7).total()).toBe(6);
+  expect(await server().get(7).total()).toBe(6);
+});
+
 it("counts every call once when servers write at the same time", async () => {
   const servers = [server(), server(), server()];
   await Promise.all(Array.from({ length: 30 }, (_, at) => servers[at % 3]!.get(7).add(1)));

@@ -202,17 +202,18 @@ export class Board implements Core {
 
   private tellWork(agent: Agent, text: string): string {
     const latest = this.workOf(agent);
-    const current = latest && latest.last_at >= agent.began_at ? latest : undefined;
-    if (latest && text === agent.doing) return "";
+    const isCurrent = latest !== undefined && latest.last_at >= agent.began_at;
+    const isSame = text === agent.doing;
+    if (isCurrent && isSame) return "";
+    const current = isCurrent || isSame ? latest : undefined;
     try {
       this.limitMessages(agent.person, !current);
     } catch (error) {
       if (error instanceof Mistake) return ` Others don't see what you do now: ${error.message}`;
       throw error;
     }
-    const { id, sent } = this.post(agent, text, current ?? oneLine(text, LONGEST_TITLE), []);
-    this.sql.exec("UPDATE messages SET is_work = 1 WHERE id = ?", sent);
-    this.sql.exec("UPDATE threads SET work_of = ? WHERE id = ?", agent.id, id);
+    const { id } = this.post(agent, text, current ?? "", [], true);
+    this.sql.exec("UPDATE threads SET work_of = ?, title = ?, titled_by = ? WHERE id = ?", agent.id, oneLine(text, LONGEST_TITLE), agent.person, id);
     this.sql.exec("UPDATE agents SET doing = ? WHERE id = ?", text, agent.id);
     agent.doing = text;
     return "";
@@ -247,7 +248,7 @@ export class Board implements Core {
     if (isOverLimit(this.calls, person.id, MOST_CALLS_A_MINUTE)) return { refused: "too_often" };
     const asked = clean(about ?? "");
     const parts = asked ? this.find(asked) : [this.describeTopics(person.id)];
-    return { name: entered.repository.name, text: parts.filter(Boolean).join("\n") };
+    return { name: entered.repository.name, text: parts.filter(Boolean).join("\n") || (asked ? "" : "No topics now.") };
   }
 
   async say(person: Person, branch: string, text: string, { to, title, mayWait }: { to?: string; title?: string; mayWait?: boolean } = {}): Promise<Reply> {
@@ -317,14 +318,20 @@ export class Board implements Core {
     const access = await this.admit(person);
     if ("refused" in access) return access;
     if (isOverLimit(this.views, person, MOST_VIEWS_A_MINUTE)) return { refused: "too_often" };
+    const talks = this.talksFor(person);
+    const picked = this.pickTalks(talks);
     return {
-      threads: this.pickTalks(person).map((talk) => {
+      inbox: talks.reduce((sum, talk) => sum + inboxOf(talk), 0),
+      left: talks.length - picked.length,
+      threads: picked.map((talk) => {
         const { askedIn, seen } = talk;
-        const messages = this.viewedMessages(talk.id);
+        const latest = this.viewedMessages(talk.id);
+        const asked = askedIn !== null && !latest.some(({ id }) => id === askedIn) ? this.messageWith(askedIn) : [];
+        const messages = [...asked, ...latest];
         return {
           ...summedUp(talk),
           askedIn,
-          inbox: talk.unread + (askedIn !== null && askedIn <= seen ? 1 : 0),
+          inbox: inboxOf(talk),
           messages: messages
             .filter((message, at) => at >= messages.length - MOST_OVERVIEWED_MESSAGES || message.id === askedIn || isUnread(message, person, seen))
             .map((message) => ({ ...asViewed(message, person, access.role), text: shorten(message.text, LONGEST_OVERVIEWED), isUnread: isUnread(message, person, seen) })),
@@ -399,7 +406,7 @@ export class Board implements Core {
     return new Map(
       this.sql
         .exec<{ thread: number; seen: number; unread: number }>(
-          `WITH mine AS (SELECT thread, max(seen) AS seen FROM members JOIN agents ON agents.id = members.agent WHERE person = ?1 AND follows = 1 GROUP BY thread)
+          `WITH mine AS (SELECT thread, max(seen) AS seen FROM members JOIN agents ON agents.id = members.agent WHERE person = ?1 GROUP BY thread HAVING max(follows) = 1)
            SELECT mine.thread, mine.seen, (SELECT count(*) FROM messages WHERE thread = mine.thread AND id > mine.seen AND person != ?1) AS unread FROM mine`,
           person,
         )
@@ -418,21 +425,24 @@ export class Board implements Core {
     });
   }
 
-  private pickTalks(person: number) {
-    const talks = this.talksFor(person);
+  private pickTalks(talks: ReturnType<Board["talksFor"]>) {
     const mostUrgent = [...talks].sort((a, b) => Number(b.awaitsYou) - Number(a.awaitsYou) || Number(b.unread > 0) - Number(a.unread > 0));
     const picked = new Set(perPerson(mostUrgent, (talk) => talk.started_by, MOST_VIEWED_THREADS_A_PERSON).slice(0, MOST_VIEWED_THREADS));
     return talks.filter((talk) => picked.has(talk));
   }
 
   private threadsFor(person: number, role: Role): BoardView["threads"] {
-    return this.pickTalks(person).map((talk) => ({
+    return this.pickTalks(this.talksFor(person)).map((talk) => ({
       ...summedUp(talk),
       agents: [...talk.members],
       messages: this.viewedMessages(talk.id).map((message) => ({ ...asViewed(message, person, role), isUnread: isUnread(message, person, talk.seen) })),
       askedIn: talk.askedIn,
       yourBranches: talk.yourBranches,
     }));
+  }
+
+  private messageWith(id: number): Message[] {
+    return this.sql.exec<Message>("SELECT * FROM messages WHERE id = ?", id).toArray();
   }
 
   private viewedMessages(thread: number): Message[] {
@@ -592,7 +602,7 @@ export class Board implements Core {
   async deleteMessage(person: number, message: number): Promise<"deleted" | "refused"> {
     const entered = await this.enter(person);
     if ("refused" in entered) return "refused";
-    const [found] = this.sql.exec<Message>("SELECT * FROM messages WHERE id = ?", message).toArray();
+    const [found] = this.messageWith(message);
     if (!found || (found.person !== person && entered.role !== "admin")) return "refused";
     this.storage.transaction(() => this.forgetMessages([message]));
     return "deleted";
@@ -620,8 +630,14 @@ export class Board implements Core {
     if (!ids.length) return;
     const these = JSON.stringify(ids);
     if (!keepsTitles) this.sql.exec("UPDATE threads SET title = '' WHERE (SELECT min(id) FROM messages WHERE thread = threads.id) IN (SELECT value FROM json_each(?))", these);
+    const workers = this.sql.exec<{ agent: number }>("SELECT DISTINCT agent FROM messages WHERE is_work = 1 AND id IN (SELECT value FROM json_each(?))", these).toArray();
     this.sql.exec("DELETE FROM messages WHERE id IN (SELECT value FROM json_each(?))", these);
     this.forgetEmpty();
+    for (const { agent } of workers) {
+      const [left] = this.sql.exec<{ text: string }>("SELECT text FROM messages WHERE agent = ? AND is_work = 1 ORDER BY id DESC LIMIT 1", agent).toArray();
+      this.sql.exec("UPDATE agents SET doing = ? WHERE id = ?", left?.text ?? "", agent);
+      this.sql.exec("UPDATE threads SET title = coalesce((SELECT substr(text, 1, ?) FROM messages WHERE thread = threads.id AND agent = ?2 AND is_work = 1 ORDER BY id DESC LIMIT 1), '') WHERE work_of = ?2", LONGEST_TITLE, agent);
+    }
   }
 
   private forgetEmpty() {
@@ -805,21 +821,26 @@ export class Board implements Core {
   private unread(agent: Agent, after: number): Unread[] {
     return this.sql
       .exec<Unread>(
-        `WITH here AS (
+        `WITH left_behind AS (
+           SELECT thread FROM members JOIN agents ON agents.id = members.agent WHERE person = ?2 AND follows = 1 GROUP BY thread HAVING max(called_at) <= ?6),
+         here AS (
            SELECT messages.*, coalesce(mine.seen, 0) AS seen, coalesce(mine.follows, 0) AS follows, EXISTS (
              SELECT 1 FROM tags WHERE tags.message = messages.id AND tags.person = ?2 AND (
                (tags.agent = ?1 AND tags.answered != ${ANSWERED}) OR (tags.answered = 0 AND tags.agent IS NULL AND messages.id > ?3)
                OR (tags.answered = 0 AND (tags.agent IS NULL OR NOT EXISTS (SELECT 1 FROM agents WHERE id = tags.agent AND called_at > ?4))
                  AND NOT EXISTS (SELECT 1 FROM members JOIN agents ON agents.id = members.agent
-                   WHERE members.thread = messages.thread AND agents.person = ?2 AND members.seen >= messages.id AND members.agent != messages.agent)))) AS isTagged
+                   WHERE members.thread = messages.thread AND agents.person = ?2 AND members.seen >= messages.id AND members.agent != messages.agent)))) AS isTagged,
+             messages.person != ?2 AND messages.thread IN left_behind AND NOT EXISTS (SELECT 1 FROM members JOIN agents ON agents.id = members.agent
+               WHERE members.thread = messages.thread AND agents.person = ?2 AND members.seen >= messages.id) AS isInherited
            FROM messages LEFT JOIN members AS mine ON mine.thread = messages.thread AND mine.agent = ?1
            WHERE messages.id > coalesce(mine.seen, 0) AND messages.id > ?5 AND messages.agent != ?1)
-         SELECT id, thread, person, isTagged FROM here WHERE follows = 1 OR isTagged ORDER BY id`,
+         SELECT id, thread, person, isTagged FROM here WHERE follows = 1 OR isTagged OR isInherited ORDER BY id`,
         agent.id,
         agent.person,
         agent.arrived_after,
         Date.now() - ACTIVE_MS,
         after,
+        Date.now() - HELD_MS,
       )
       .toArray();
   }
@@ -914,7 +935,7 @@ export class Board implements Core {
     }
   }
 
-  private post(agent: Agent, text: string, where: Thread | string, tagged: Tagged[]) {
+  private post(agent: Agent, text: string, where: Thread | string, tagged: Tagged[], isWork = false) {
     this.snapshot = undefined;
     const now = Date.now();
     return this.storage.transaction(() => {
@@ -926,24 +947,27 @@ export class Board implements Core {
       const isMember = this.sql.exec("SELECT 1 FROM members WHERE thread = ? AND agent = ?", id, agent.id).toArray().length;
       const earlier = isMember ? [] : this.messagesOf(id, 5).map((message) => ({ ...message, text: cut(message, LONGEST_SHOWN) }));
       const left = isMember ? 0 : this.countMessages(id) - earlier.length;
-      this.settleTags(agent, id);
-      this.answerTags(agent, id);
+      if (!isWork) {
+        this.settleTags(agent, id);
+        this.answerTags(agent, id);
+      }
       const sent = this.sql
         .exec<{ id: number }>(
-          "INSERT INTO messages (thread, agent, person, name, text, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+          "INSERT INTO messages (thread, agent, person, name, text, at, is_work) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
           id,
           agent.id,
           agent.person,
           agent.name,
           text,
           now,
+          isWork ? 1 : 0,
         )
         .one().id;
       for (const { id: person, login, agent: one } of tagged)
         this.sql.exec("INSERT OR IGNORE INTO tags (message, person, agent, name) VALUES (?, ?, ?, ?)", sent, person, one?.id ?? null, one?.name ?? login);
       this.sql.exec("UPDATE threads SET last_at = ? WHERE id = ?", now, id);
       this.follow(agent.id, id);
-      this.markSeen(agent.id, id, sent);
+      if (!isWork) this.markSeen(agent.id, id, sent);
       this.forgetExcess();
       return { id, sent, earlier, left };
     });
@@ -1064,7 +1088,7 @@ export class Board implements Core {
       topic.total > 1 && count(topic.total, "message"),
       waits.length && `waits for ${list([...new Set(waits.map((tag) => (tag.person === person ? "you" : `@${tag.name}`)))])}`,
     ].filter(Boolean);
-    return `t${topic.id} ${topic.total === 1 && topic.work_of ? inline(topic.last_text, LONGEST_DOING) : inline(titleOf(topic), LONGEST_TITLE)} ${facts.join(", ")}${latest}`;
+    return `t${topic.id} ${worker?.doing ? inline(worker.doing, LONGEST_DOING) : inline(titleOf(topic), LONGEST_TITLE)} ${facts.join(", ")}${latest}`;
   }
 
   private guestMark(person: number): string {
@@ -1147,6 +1171,7 @@ const cut = ({ id, text }: Message, most: number) => (text.length > most ? `${sh
 const noThread = (name: string) => `There's no topic ${name}. Topics are kept for 30 days after their last message.`;
 const headingOf = (text: string) => oneLine(text.split("\n").find((line) => line.trim()) ?? "", 80);
 const titleOf = ({ title, opening }: { title: string; opening: string }) => title || headingOf(opening);
+const inboxOf = ({ unread, askedIn, seen }: { unread: number; askedIn: number | null; seen: number }) => unread + (askedIn !== null && askedIn <= seen ? 1 : 0);
 const isUnread = ({ id, person }: Message, reader: number, seen: number) => id > seen && person !== reader;
 const asViewed = ({ id, name, text, at, person, is_work }: Message, viewer: number, role: Role) => ({ id, person, name, text, at, isWork: is_work === 1, canDelete: role === "admin" || person === viewer });
 const summedUp = (talk: Talk & { unread: number; awaitsYou: boolean }) => ({

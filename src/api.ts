@@ -48,7 +48,8 @@ export async function sumUp(env: Env, person: Person, name: string) {
   const seen = await seenBy(env, person, name);
   if ("refused" in seen) return { refused: seen.refused === "no_access" ? "not_installed" : seen.refused, repository: name, installUrl: installUrl(env) };
   const { repository, you, agents, threads } = seen.view;
-  const waitingFirst = [...threads].sort((a, b) => Number(b.awaitsYou) - Number(a.awaitsYou)).slice(0, SUMMED_UP_THREADS);
+  const isTalk = ({ messages }: (typeof threads)[number]) => messages.some(({ isWork }) => !isWork);
+  const waitingFirst = [...threads].sort((a, b) => Number(b.awaitsYou) - Number(a.awaitsYou) || Number(isTalk(b)) - Number(isTalk(a))).slice(0, SUMMED_UP_THREADS);
   const fits = within(LARGEST_SUMMARY);
   return {
     note: NOTE,
@@ -82,5 +83,5 @@ export async function serveApi(request: Request, env: Env, person: Person): Prom
   if (!name) return answer(200, { login: await account.login(), installUrl: installUrl(env), ...(await listProjects(env, person.id)) });
   const seen = repositoryName(name) === name ? await seenBy(env, person, name) : { refused: "not_installed" as const };
   if ("refused" in seen) return refuse(seen.refused);
-  return answer(200, { ...seen.view, pullRequests: [], agents: seen.view.agents.map((agent) => ({ ...agent, pullRequest: null })), threads: seen.view.threads.map((thread) => ({ ...thread, about: askedOf(thread.waitsFor, seen.view.you.id), messages: newest(thread.messages, within(LARGEST_THREAD)).map(({ canDelete, ...message }) => message) })) });
+  return answer(200, { ...seen.view, commits: [], isComplete: true, pullRequests: [], agents: seen.view.agents.map((agent) => ({ ...agent, pullRequest: null })), threads: seen.view.threads.map((thread) => ({ ...thread, about: askedOf(thread.waitsFor, seen.view.you.id), messages: newest(thread.messages, within(LARGEST_THREAD)).map(({ canDelete, ...message }) => message) })) });
 }

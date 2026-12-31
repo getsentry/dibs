@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs"
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { Account } from "../src/account.ts";
 import { Database } from "../src/hosts/node/database.ts";
 import { asRequest, visitorOf } from "../src/hosts/http.ts";
@@ -221,6 +221,7 @@ it("starts from its one built file, serves its files, and stops when asked", asy
     env: { ...SETTINGS, PUBLIC_URL: `http://localhost:${port}`, PORT: String(port), DATA_FOLDER: data },
     stdio: ["ignore", "pipe", "inherit"],
   });
+  onTestFinished(() => void child.kill("SIGKILL"));
   const ended = once(child, "exit");
   await once(child.stdout, "data");
   const url = `http://localhost:${port}`;

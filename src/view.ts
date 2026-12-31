@@ -1,6 +1,8 @@
 type Thread = BoardView["threads"][number];
 
 export type ProjectOverview = {
+  inbox: number;
+  left: number;
   threads: (Pick<Thread, "id" | "title" | "startedBy" | "waitsFor" | "at" | "total" | "unread" | "awaitsYou" | "askedIn" | "messages"> & { inbox: number })[];
 };
 
@@ -10,6 +12,7 @@ export type HomeView = {
   you: { id: number; login: string };
   channels: Channel[];
   hidden: number;
+  left: number;
   missing: string[];
   threads: (ProjectOverview["threads"][number] & { repository: string })[];
 };

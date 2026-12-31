@@ -291,6 +291,23 @@ it("shows a person all their projects at once, with what waits for them, and nob
   expect(JSON.stringify(await homeOf(mine.browser))).not.toContain("comet");
 });
 
+it("counts what waits in a project beyond what the page of all shows", async () => {
+  const [adas, bobs] = [await signedIn(board, ada), await signedIn(board, bob)];
+  await bobs.call("say", { repository: "acme/comet", branch: "engine", text: `@${ada.login} an old question` });
+  const [{ id }] = await board.sqlOf("Board", 43, "SELECT max(thread) AS id FROM messages");
+  for (let at = 0; at < 25; at++) await board.sqlOf("Board", 43, "INSERT INTO messages (thread, agent, person, name, text, at) VALUES (?, 0, 1, 'x:y', 'More', ?)", id, Date.now());
+  for (let at = 0; at < 25; at++) {
+    await board.sqlOf("Board", 43, "INSERT INTO threads (id, last_at, is_for_all) VALUES (?, ?, 1)", 5_000 + at, Date.now());
+    await board.sqlOf("Board", 43, "INSERT INTO messages (thread, agent, person, name, text, at) VALUES (?, 0, 77, 'm:x', 'Hi', ?)", 5_000 + at, Date.now());
+  }
+  await adas.call("check_in", { repository: "acme/comet", branch: "tanks" });
+  const home = await homeOf((await opened(ada)).browser);
+  expect(home.left).toBeGreaterThanOrEqual(5);
+  const asked = home.threads.find((thread: any) => thread.repository === "acme/comet" && thread.id === id);
+  expect(asked.messages[0].text).toContain("an old question");
+  expect((await adas.call("look", { repository: undefined })).text).toMatch(/acme\/rocket\n/);
+});
+
 it("says which project it couldn't load, and shows the others", async () => {
   const { browser } = await opened(ada);
   await homeOf(browser);

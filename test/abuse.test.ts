@@ -292,6 +292,18 @@ it("doesn't make a reply news for everyone when what it answers is deleted", asy
   expect(newsIn(await one.call("check_in", { branch: "tanks" }))).toContain("Me");
 });
 
+it("forgets what an agent said it does when that message is deleted", async () => {
+  const mine = await signedIn(board, ada);
+  await mine.call("check_in", { branch: "tanks", doing: "Bigger tanks" });
+  await mine.call("check_in", { branch: "tanks", doing: "A secret plan" });
+  const browser = await opened(ada);
+  const [{ id }] = await board.sql("SELECT id FROM messages WHERE text = 'A secret plan'");
+  await browser.post(`${HERE}/delete`, { message: String(id) });
+  const view = await viewOf(browser);
+  expect(JSON.stringify(view)).not.toContain("secret");
+  expect([view.agents[0].doing, view.threads[0].title]).toEqual(["Bigger tanks", "Bigger tanks"]);
+});
+
 it("counts what waits for someone beyond what the page shows", async () => {
   const [mine, other] = [await signedIn(board, ada), await signedIn(board, mallory)];
   await mine.call("say", { branch: "tanks", text: "Who has the fuel?" });

@@ -42,11 +42,46 @@ it("keeps work in one topic, and starts another when an agent is back with somet
   await later(4 * 60);
   await board.sql("UPDATE threads SET last_at = last_at - 4 * 3600000");
   await ada.call("check_in", { branch: "tanks", doing: "Wings" });
-  expect(await board.sql("SELECT title FROM threads ORDER BY id")).toEqual([{ title: "Tanks" }, { title: "Wings" }]);
+  expect(await board.sql("SELECT title FROM threads ORDER BY id")).toEqual([{ title: "Tanks, almost done" }, { title: "Wings" }]);
   const { text } = await bob.call("look");
   expect(text).toContain('"Wings"');
-  expect(text).not.toContain('"Tanks"');
+  expect(text).not.toContain("Tanks");
   expect((await bob.call("look", { about: "almost" })).text).toContain("Tanks, almost done");
+});
+
+const topicOf = async (agent: typeof ada, branch: string, doing: string) => /t\d+/.exec((await agent.call("check_in", { branch, doing })).text)![0];
+
+it("still delivers what was said in an agent's topic after it says what it does next", async () => {
+  const topic = await topicOf(ada, "tanks", "Bigger tanks");
+  await bob.call("say", { branch: "engine", to: topic, text: "@ada stop, I need that file" });
+  const { text } = await ada.call("check_in", { branch: "tanks", doing: "Smaller tanks" });
+  expect(text).toContain("  | @ada stop, I need that file");
+  expect((await bob.call("look")).text).toContain("waits for @ada");
+});
+
+it("shows what an agent does now, whatever others said since", async () => {
+  const topic = await topicOf(ada, "tanks", "Bigger tanks");
+  await ada.call("check_in", { branch: "tanks", doing: "Painting the wings" });
+  await bob.call("say", { branch: "engine", to: topic, text: "OK" });
+  expect((await carol.call("look")).text).toMatch(new RegExp(`${topic} "Painting the wings" by ada:tanks.* bob:engine: "OK"`));
+});
+
+it("gives replies to an agent that's gone to the person's next one, once", async () => {
+  const topic = await topicOf(ada, "tanks", "Bigger tanks");
+  await bob.call("say", { branch: "engine", to: topic, text: "Merged yours" });
+  expect((await ada.call("check_in", { branch: "wings" })).text).toContain("Your inbox: nothing new.");
+  await later(4 * 60);
+  expect((await ada.call("check_in", { branch: "tail" })).text).toContain("  | Merged yours");
+  expect((await ada.call("check_in", { branch: "nose" })).text).toContain("Your inbox: nothing new.");
+  expect((await carol.call("check_in", { branch: "seats" })).text).toContain("Your inbox: nothing new.");
+});
+
+it("says again what an agent does when it's back on it after hours", async () => {
+  const topic = await topicOf(ada, "tanks", "Bigger tanks");
+  await later(4 * 60);
+  await board.sql("UPDATE threads SET last_at = last_at - 4 * 3600000");
+  expect(await topicOf(ada, "tanks", "Bigger tanks")).toBe(topic);
+  expect(await board.sql("SELECT text FROM messages")).toEqual([{ text: "Bigger tanks" }, { text: "Bigger tanks" }]);
 });
 
 it("gives an agent a topic again after its old one is gone, though it does the same", async () => {
