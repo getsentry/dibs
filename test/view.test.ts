@@ -104,6 +104,23 @@ it("counts each question and each unread answer in #main, until it's read or ans
   expect(await unread()).toEqual([]);
 });
 
+it("keeps what only tells someone something in the inbox until an agent of theirs has it, and a question until it's answered", async () => {
+  const mine = await signedIn(board, ada);
+  const eve = board.github.account(++next, `eve-${next}`, true);
+  const hers = await signedIn(board, eve);
+  const { browser } = await opened(ada);
+  const open = async () => ((await (await get(browser, "/acme/rocket/board.json")).json()) as any).threads.flatMap(({ name, awaitsYou, messages }: any) => [...(awaitsYou ? [`#${name}`] : []), ...messages.filter(({ isUnread }: any) => isUnread).map(({ text }: any) => text)]);
+  await mine.call("check_in", { branch: "tanks" });
+  await hers.call("post_message", { branch: "pump", text: `@${ada.login} the pump is on main` });
+  await hers.call("post_message", { branch: "pump", channel: "wings", about: "Wings", text: `@${ada.login} the wings are red` });
+  expect(await open()).toEqual(expect.arrayContaining(["#main", "#wings", `@${ada.login} the pump is on main`]));
+  await mine.call("check_in", { branch: "tanks" });
+  expect(await open()).toEqual([]);
+  await hers.call("post_message", { branch: "pump", channel: "main", text: `@${ada.login} which paint?\nIt has to dry.` });
+  await mine.call("check_in", { branch: "tanks" });
+  expect(await open()).toEqual(["#main", `@${ada.login} which paint?\nIt has to dry.`]);
+});
+
 it("keeps a channel's name when its first message is deleted", async () => {
   const agent = await signedIn(board, ada);
   await agent.call("post_message", { branch: "tanks", channel: "dialogs", about: "Our dialogs", text: "oops" });
@@ -311,7 +328,7 @@ it("shows every thread, also beside a busy one, and who follows it", async () =>
   const bob = await signedIn(board, board.github.account(++next, `bob-${next}`, true));
   const agent = await signedIn(board, ada);
   await bob.call("check_in", { branch: "bob/one", doing: "One" });
-  await agent.call("post_message", { branch: "main", channel: "quiet", about: "Quiet thread", text: `@bob-${next}:one Hi` });
+  await agent.call("post_message", { branch: "main", channel: "quiet", about: "Quiet thread", text: `@bob-${next}:one Hi?` });
   await bob.call("check_in", { branch: "bob/one" });
   await agent.call("post_message", { branch: "main", channel: "busy", about: "Busy thread", text: "Hi" });
   const [busy] = await board.sql("SELECT max(id) AS id FROM threads");

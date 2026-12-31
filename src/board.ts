@@ -662,8 +662,7 @@ export class Board implements Core {
   private openInMain(person: number): Set<number> {
     return new Set(
       this.messageIds(
-        `thread = ?1 AND EXISTS (SELECT 1 FROM tags WHERE message = messages.id AND person = ?2 AND (answered = 0 OR (answered = ${SETTLED}
-           AND NOT EXISTS (SELECT 1 FROM delivered JOIN agents ON agents.id = delivered.agent WHERE delivered.message = messages.id AND agents.person = ?2))))
+        `thread = ?1 AND EXISTS (SELECT 1 FROM tags WHERE message = messages.id AND person = ?2 AND ((answered = 0 AND ${ASKS}) OR (answered != ${ANSWERED} AND ${isUndelivered()})))
          ORDER BY id DESC LIMIT ${MOST_OPEN_IN_MAIN}`,
         this.main().id,
         person,
@@ -792,7 +791,7 @@ export class Board implements Core {
         `SELECT max(tags.message) AS message, messages.thread, tags.person, tags.agent, coalesce(agents.name, people.login, tags.name) AS name
          FROM tags JOIN messages ON messages.id = tags.message
            LEFT JOIN agents ON agents.id = tags.agent LEFT JOIN people ON people.id = tags.person
-         WHERE tags.answered = 0 GROUP BY messages.thread, tags.person, tags.agent ORDER BY message`,
+         WHERE tags.answered = 0 AND (${ASKS} OR ${isUndelivered()}) GROUP BY messages.thread, tags.person, tags.agent ORDER BY message`,
       )
       .toArray();
   }
@@ -1621,6 +1620,9 @@ function numbered(name: string, isTaken: (name: string) => boolean, mark = "-"):
   return free;
 }
 const asksBack = (text: string) => /\?(?=\s|$)/.test(text);
+const ASKS = "(messages.text GLOB '*[?]' OR messages.text GLOB '*[?][' || char(9, 10, 13, 32) || ']*')";
+const isUndelivered = () => `NOT EXISTS (SELECT 1 FROM delivered JOIN agents AS reader ON reader.id = delivered.agent WHERE delivered.message = messages.id AND reader.person = tags.person
+  AND (tags.agent IS NULL OR tags.agent = reader.id OR NOT EXISTS (SELECT 1 FROM agents AS asked WHERE asked.id = tags.agent AND asked.called_at > ${Date.now() - ACTIVE_MS})))`;
 const answering = (named: Tagged[], askers: Asker[]): Tagged[] =>
   named.map((one) => ({ ...one, isAnswer: askers.some(({ id, agent, isCited, isRead }) => (isCited || isRead) && id === one.id && (!one.agent || one.agent.id === agent?.id)) }));
 const topicOf = ({ name }: { name: string }) => authorOf(name).topic;

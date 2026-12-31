@@ -293,7 +293,7 @@ it("shows a person all their projects at once, with what waits for them, and nob
 
 it("counts what waits in a project beyond what the page of all shows", async () => {
   const [adas, bobs] = [await signedIn(board, ada), await signedIn(board, bob)];
-  await bobs.call("post_message", { repository: "acme/comet", branch: "engine", channel: "old", about: "Old", text: `@${ada.login} an old question` });
+  await bobs.call("post_message", { repository: "acme/comet", branch: "engine", channel: "old", about: "Old", text: `@${ada.login} an old question?` });
   const [{ id }] = await board.sqlOf("Board", 43, "SELECT max(thread) AS id FROM messages");
   for (let at = 0; at < 25; at++) await board.sqlOf("Board", 43, "INSERT INTO messages (thread, agent, person, name, text, at) VALUES (?, 0, 1, 'x:y', 'More', ?)", id, Date.now());
   for (let at = 0; at < 25; at++) {
