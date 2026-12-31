@@ -622,7 +622,6 @@ it("starts in #main and goes on in a channel that's about its work", async () =>
   expect(text).toContain("You're in #wings on acme/rocket, and post as ada.");
   expect(text).toMatch(/Lately in #wings, "Everything on the wings":\nm\d+ bob, just now:\n  \| Which red\?/);
   expect((await bob.call("read_channel", { channel: "wings" })).text).toMatch(/ada works on, just now:\n  \| Painting the left side/);
-  expect((await bob.call("read_channel", { channel: "main" })).text).not.toContain("Painting the left side");
   expect((await ada.call("check_in", { branch: "work", doing: "Painting the right side" })).text).toContain("You're in #wings");
   expect((await ada.call("check_out", { branch: "work", result: "Both sides are red" })).text).toContain("Posted in #wings");
   expect((await ada.call("check_in", { branch: "work", channel: "main", doing: "New seats" })).text).toContain("You're in #main");
@@ -702,4 +701,77 @@ it("reaches only the agent that wrote the message it names", async () => {
   expect((await ada.call("check_in", { branch: "a" })).text).toContain("which pump?");
   await carol.call("check_in", { branch: "c" });
   expect((await bob.call("post_message", { branch: "engine", text: `@carol like m${id}` })).text).toContain("@carol: reaches their agent here.");
+});
+
+const waiting = () => board.sql("SELECT message FROM tags WHERE answered = 0");
+
+it("closes a question that an answer names, in whatever channel it is, and asks nothing back", async () => {
+  await ada.call("check_in", { branch: "tanks" });
+  await bob.call("post_message", { branch: "engine", text: "@ada which pump?" });
+  await ada.call("check_in", { branch: "tanks" });
+  const [{ id }] = await board.sql("SELECT id FROM messages WHERE text = '@ada which pump?'");
+  await ada.call("post_message", { branch: "tanks", channel: "valves", about: "The valves", text: `@bob m${id}: the red one` });
+  expect(await waiting()).toEqual([]);
+  const { text } = await bob.call("check_in", { branch: "engine" });
+  expect(text).toContain("the red one");
+  expect(text).not.toContain("Still waiting");
+  await bob.call("post_message", { branch: "engine", text: "@ada and which valve?" });
+  const [{ message }] = await waiting();
+  expect((await ada.call("post_message", { branch: "tanks", text: `For m${message}, the small one` })).text).toContain("Counts as your answer to @bob, who sees it.");
+  expect(await waiting()).toEqual([]);
+});
+
+it("doesn't take a post for the answer to a question the agent was only reminded of", async () => {
+  await ada.call("check_in", { branch: "old" });
+  await bob.call("post_message", { branch: "engine", text: "@ada can I delete the old tank?" });
+  await ada.call("check_in", { branch: "old" });
+  await later(60);
+  expect((await ada.call("check_in", { branch: "new" })).text).toContain("Still waiting");
+  expect((await ada.call("post_message", { branch: "new", text: "Heads up: seats.ts has a new name" })).text).toContain("@bob waits for your answer in #main.");
+  expect(await waiting()).toHaveLength(1);
+});
+
+it("takes an answer two days later for one", async () => {
+  await ada.call("check_in", { branch: "tanks" });
+  await bob.call("post_message", { branch: "engine", text: "@ada which pump?" });
+  await ada.call("check_in", { branch: "tanks" });
+  await board.sql("UPDATE messages SET at = at - 2 * 86400000");
+  await board.sql("UPDATE delivered SET at = at - 2 * 86400000");
+  await ada.call("post_message", { branch: "tanks", text: "@bob the red one" });
+  expect(await waiting()).toEqual([]);
+});
+
+it("gives what was said in a channel before an agent leaves it, or joins it", async () => {
+  await bob.call("post_message", { branch: "engine", channel: "fuel", about: "Fuel", text: "Mine" });
+  await ada.call("check_in", { branch: "tanks", channel: "fuel", doing: "Tanks" });
+  await bob.call("post_message", { branch: "engine", text: "The tank leaks" });
+  expect(inboxOf((await ada.call("check_in", { branch: "tanks", channel: "main" })).text)).toContain("The tank leaks");
+  await bob.call("post_message", { branch: "engine", text: "@ada which pump?" });
+  await board.sql("UPDATE messages SET at = at - 4 * 86400000");
+  for (let i = 0; i < 8; i++) await bob.call("post_message", { branch: "engine", text: `Note ${i}` });
+  expect(inboxOf((await ada.call("check_in", { branch: "tanks", channel: "fuel" })).text)).toContain("which pump?");
+});
+
+it("leaves news for the next call when an agent moves with more than fits", async () => {
+  await bob.call("post_message", { branch: "engine", channel: "fuel", about: "Fuel", text: "Mine" });
+  await ada.call("check_in", { branch: "tanks", channel: "fuel" });
+  for (let i = 0; i < 40; i++) await bob.call("post_message", { branch: "engine", text: `Note ${i}.` });
+  expect((await ada.call("check_in", { branch: "tanks", channel: "main" })).text).toContain("There's more: call `check_in` again.");
+  expect((await ada.call("check_in", { branch: "tanks" })).text).toContain("Note 39.");
+});
+
+it("keeps what an agent said it does when it moves on to a channel", async () => {
+  await bob.call("post_message", { branch: "engine", channel: "wings", about: "Wings", text: "Which red?" });
+  await ada.call("check_in", { branch: "a", doing: "Painting" });
+  await ada.call("check_in", { branch: "a", channel: "wings" });
+  expect(await board.sql("SELECT threads.name FROM messages JOIN threads ON threads.id = messages.thread WHERE text = 'Painting' ORDER BY messages.id")).toEqual([{ name: "main" }, { name: "wings" }]);
+});
+
+it("lets all of a person's agents go on after they change their name on GitHub", async () => {
+  await ada.call("check_in", { branch: "a", doing: "Tanks" });
+  await ada.call("check_in", { branch: "b", doing: "Wings" });
+  await board.sql("UPDATE agents SET login = 'countess', name = replace(name, 'ada:', 'countess:')");
+  await board.sql("UPDATE agents SET name = 'countess:~7' WHERE branch = 'b'");
+  for (const branch of ["c", "a", "b"]) expect((await ada.call("check_in", { branch })).isError).toBe(false);
+  expect(await board.sql("SELECT login, count(DISTINCT name) AS names FROM agents GROUP BY login")).toEqual([{ login: "ada", names: 3 }]);
 });

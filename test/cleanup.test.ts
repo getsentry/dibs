@@ -170,3 +170,26 @@ it("puts agents whose topic was never a channel in #main, once", async () => {
   boardIn(database);
   expect(names()).toEqual(moved);
 });
+
+it("lets agents from before channels hear the one they're in, and close what they had read", async () => {
+  const database = new MemoryDatabase();
+  boardIn(database);
+  const now = Date.now();
+  database.exec("ALTER TABLE delivered DROP COLUMN is_reminder");
+  database.exec("INSERT INTO threads (id, name, title, last_at) VALUES (7, 'fuel', 'Fuel', ?)", now);
+  for (const [id, person, name] of [[1, 1, "ada:fuel"], [2, 1, "ada:wings"], [3, 2, "bob:fuel"]] as const)
+    database.exec("INSERT INTO agents (id, person, login, branch, name, called_at, arrived_after) VALUES (?, ?, ?, ?, ?, ?, 0)", id, person, name.slice(0, 3), `x/${id}`, name, now);
+  for (const id of [11, 12]) {
+    database.exec("INSERT INTO messages (id, thread, agent, person, name, text, at) VALUES (?, 7, 3, 2, 'bob:fuel', '@ada which pump?', ?)", id, now);
+    database.exec("INSERT INTO tags (message, person, name) VALUES (?, 1, 'ada')", id);
+  }
+  database.exec("INSERT INTO members (thread, agent, seen, follows) VALUES (7, 2, 11, 1)");
+  boardIn(database);
+  boardIn(database);
+  expect(database.exec("SELECT agent, seen, follows FROM members WHERE thread = 7 ORDER BY agent").toArray()).toEqual([
+    { agent: 1, seen: 10, follows: 1 },
+    { agent: 2, seen: 11, follows: 1 },
+    { agent: 3, seen: 12, follows: 1 },
+  ]);
+  expect(database.exec("SELECT agent, message FROM delivered ORDER BY agent, message").toArray()).toEqual([{ agent: 2, message: 11 }]);
+});
