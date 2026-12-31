@@ -10,7 +10,7 @@ const INSTRUCTIONS = `Always call \`check_in\` before you look into, plan or cha
 
 1. Before any work, also if you only plan it or look for a bug's cause, call \`check_in\`. It tells the others what you do, and answers with work that looks related and everything else going on. It only compares words, so also judge the list yourself. Work starts in #main. If a channel is about yours, check in there.
 2. Read what's related with \`read_channel\` or \`search\`, then settle it:
-   - Someone here before you does the same thing: they have dibs. Don't do it too. Tell your person, and ask if you should go on or take something else.
+   - Someone here before you does the same thing: they have dibs. Don't do it too, also not if it's only research, unless you were asked for a second opinion. Tell your person what they found or are doing, and ask if you should go on or take something else.
    - It came after you, or only touches yours: tell that agent with \`post_message\` what you change and what it means for them, and carry on.
    - There's more to settle, or several of you work on one subject: open a channel for it, and go on there.
 3. While you work, post what others need to know: something they use changes, main is broken, you decided or found out something that saves them time. Every answer of dibs brings your inbox: answer who asks you before you go on. Check in again when your work changes and before you commit.

@@ -56,7 +56,7 @@ it("suggests work that looks related, with why, and keeps quiet about the rest",
 
 it("says to leave work to who was here first, and to tell who came later", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tank" });
-  expect((await bob.call("check_in", { branch: "seals", doing: "Sealing the fuel tank" })).text).toMatch(/Looks related\. [^\n]+they have dibs: change nothing, and ask your person/);
+  expect((await bob.call("check_in", { branch: "seals", doing: "Sealing the fuel tank" })).text).toMatch(/Looks related\. [^\n]+they have dibs: don't do it again, [^\n]+ask if you should go on/);
   const { text } = await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tank twice" });
   expect(text).toMatch(/Looks related\. [^\n]+tell them with `post_message` in that channel, such as `@bob (m\d+): …`[^\n]+\n  \1 in #main: "Sealing[^\n]+bob, here after you/);
   expect(text).not.toContain("they have dibs");

@@ -1486,7 +1486,7 @@ export class Board implements Core {
   private adviseOn(related: Match<Related>[], self: Agent): string {
     const [example] = related.flatMap(({ item }) => ("agent" in item ? `@${item.agent.login} m${this.saidWork(item.agent)}` : "message" in item ? `@${authorOf(item.message.name).login} m${item.message.id}` : []));
     const isAfterSomeone = related.some(({ item }) => "agent" in item && isBefore(item.agent, self));
-    const same = isAfterSomeone ? "If one who's here before you does the same thing, they have dibs: change nothing, and ask your person if you should go on or take something else. " : "";
+    const same = isAfterSomeone ? "If one who's here before you does the same thing, they have dibs: don't do it again, also not if it's only research, unless you were asked for a second opinion. Stop, tell your person what they found or are doing, and ask if you should go on or take something else. " : "";
     return `Read it before you change anything. ${same}If your work changes something for them, tell them with \`post_message\` in that channel, ${example ? `such as \`${example}: …\`, ` : ""}and carry on. Once there's more to settle, open a channel for it:`;
   }
 

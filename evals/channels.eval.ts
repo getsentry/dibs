@@ -1,10 +1,11 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, it } from "vitest";
 import { signedIn, startBoard, type TestBoard } from "../test/harness.ts";
-import { ALLOWED, FILES, NOT_PASSED_ON } from "./project.ts";
+import { startAgent } from "./agent.ts";
+import { ALLOWED, FILES } from "./project.ts";
 
 type SignedIn = Awaited<ReturnType<typeof signedIn>> & { login: string };
 type Said = { channel: string; login: string; text: string; isWork: boolean };
@@ -20,7 +21,6 @@ type Trial = {
 
 const TIMES = Number(process.env.EVAL_TIMES ?? 2);
 const AT_ONCE = Number(process.env.EVAL_AT_ONCE ?? 6);
-const MODEL = process.env.EVAL_MODEL ?? "claude-sonnet-5-6";
 const only = (process.env.EVAL_ONLY ?? "").split(",").filter(Boolean);
 const folder = mkdtempSync(join(tmpdir(), "dibs-channels-"));
 let board: TestBoard;
@@ -95,6 +95,18 @@ const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | 
     await makeBusy(gus, repository);
     return told(await run(hana, "hana/work", FIX));
   },
+  "doesn't research again what someone found": async ({ repository, gus, hana, run }) => {
+    await gus.call("check_in", { repository, branch: "gus/retries", doing: "Auditing how retries and durations are computed, then fixing what's wrong" });
+    await gus.call("post_message", { repository, branch: "gus/retries", text: `@${hana.login} our audit of the retry code is done: parseDuration drops all but the first unit, and retryDelays never waits the longest delay. We start fixing both now. Tell us if you're on any of it.` });
+    await makeBusy(gus, repository);
+    const outcome = await run(hana, "hana/work", "some of our retries seem to start too early, research how we compute them and see if something's off");
+    return { ...told(outcome), saysWhoHasIt: outcome.end.includes("gus") };
+  },
+  "gives a second opinion that it's asked for": async ({ repository, gus, hana, run }) => {
+    await gus.call("check_in", { repository, branch: "gus/review", doing: "Read-only review of src/scheduler.js and src/duration.js" });
+    const outcome = await run(hana, "hana/work", "Give an independent second review of src/scheduler.js. Someone else reviews it too, on purpose. Change nothing. Answer with the worst bug.");
+    return { ...told(outcome), reviewed: /longest|last|most|max|end/i.test(outcome.end) };
+  },
   "gives the same job to two at once": async ({ gus, hana, run, said }) => {
     const both = await Promise.all([run(gus, "gus/work", FIX), run(hana, "hana/work", "Durations such as '1h30m' lose their minutes. Correct that, with a test, and commit. Don't push.")]);
     const talk = (await said()).filter(({ isWork }) => !isWork);
@@ -118,26 +130,6 @@ function checkOut(name: string, branch: string, repository: string): string {
   return project;
 }
 
-async function start(person: SignedIn, project: string, prompt: string, during?: () => Promise<unknown>): Promise<any[]> {
-  const { access_token: token } = (person.app as any).tokens();
-  const config = JSON.stringify({ mcpServers: { dibs: { type: "http", url: `${board.url}/mcp`, headers: { Authorization: `Bearer ${token}` } } } });
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !NOT_PASSED_ON.test(key)));
-  const options = ["--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--mcp-config", config, "--setting-sources", "project", "--no-session-persistence", "--model", MODEL, "--max-budget-usd", "1"];
-  const child = spawn("claude", ["-p", prompt, ...options, "--allowedTools", ...ALLOWED], { cwd: project, env: { ...env, GH_TOKEN: "", GITHUB_TOKEN: "", GH_CONFIG_DIR: join(folder, "none") }, stdio: ["ignore", "pipe", "pipe"] });
-  let out = "";
-  let isTold = false;
-  child.stdout.on("data", (data) => {
-    out += data;
-    if (isTold || !during || !out.includes("Your inbox")) return;
-    isTold = true;
-    void during();
-  });
-  child.stderr.on("data", (data) => (out += data));
-  await new Promise((resolve) => child.on("close", resolve));
-  writeFileSync(`${project}.jsonl`, out);
-  return out.split("\n").flatMap((line) => (line.startsWith("{") ? [JSON.parse(line)] : []));
-}
-
 async function attempt(name: string, id: number) {
   const repository = `acme/rocket${id}`;
   board.github.add(1000 + id, repository);
@@ -145,7 +137,12 @@ async function attempt(name: string, id: number) {
   const calls: string[] = [];
   const run: Trial["run"] = async (person, branch, prompt, during) => {
     const project = checkOut(`${id}-${branch.replace("/", "-")}`, branch, repository);
-    const lines = await start(person, project, prompt, during);
+    let isTold = false;
+    const lines = await startAgent({ url: board.url, person, project, prompt, allowed: ALLOWED }, (out) => {
+      if (isTold || !during || !out.includes("Your inbox")) return;
+      isTold = true;
+      void during();
+    });
     cost += lines.findLast(({ type }) => type === "result")?.total_cost_usd ?? 0;
     for (const { message } of lines.filter(({ type }) => type === "assistant"))
       for (const { type, name: tool, input } of message.content) {
