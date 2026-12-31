@@ -372,5 +372,10 @@ it("says who was here first, also after a while", async () => {
   expect((await bob.call("check_in", { branch: "engine" })).text).toMatch(/ada:tanks: .*here before you/);
   expect((await ada.call("check_in", { branch: "tanks" })).text).toMatch(/bob:engine: .*here after you/);
   await board.sql("UPDATE agents SET called_at = called_at - 3600000 WHERE branch = 'tanks'");
+  const quiet = (await bob.call("check_in", { branch: "engine" })).text;
+  expect(quiet).toMatch(/Working now: nobody else\.\n\nQuiet for a while.*:\n  ada:tanks: "Bigger tanks" \(1 h ago, here before you\)/);
+  expect((await ada.call("check_in", { branch: "tanks" })).text).toMatch(/bob:engine: .*here after you/);
+  await board.sql("UPDATE agents SET called_at = called_at - 4 * 3600000 WHERE branch = 'tanks'");
+  expect((await bob.call("check_in", { branch: "engine" })).text).not.toContain("ada:tanks");
   expect((await ada.call("check_in", { branch: "tanks" })).text).toMatch(/bob:engine: .*here before you/);
 });

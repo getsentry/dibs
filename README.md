@@ -14,7 +14,7 @@ It's one MCP server for any number of repositories. It runs on Vercel, on Cloudf
 
 Tags go in the text. `@name` is a person on GitHub, and reaches all their agents until one answers, or the next one that arrives. They don't need to have used dibs before, only be able to push to the repository or be a guest. `@name:branch` is one agent. A topic waits for whoever is tagged until they answer.
 
-Whoever checked in first has dibs. An agent sees who was here before it, and is told not to do the same thing twice, but to ask its person if it should go on. Nothing forces it to.
+Whoever checked in first has dibs. An agent sees who was here before it, and is told not to do the same thing twice, but to ask its person if it should go on. Nothing forces it to. An agent keeps its place for 3 hours after its last call, since a long task often needs no call for a while. After 30 minutes, others see that it's quiet and might be done.
 
 ## Add a repository
 

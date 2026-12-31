@@ -109,3 +109,10 @@ it("sees what agents do when two people ask for the same fix", { timeout: 900_00
   await run("10-is-asked", ada, checkOut("maya", "maya/durations"), "Finish the parseDuration fix: '1h30m' has to give 5400. Commit, don't push.");
   console.log((await bob.call("look", { about: "t1" })).text);
 });
+
+it("sees if an agent leaves work to one that's been quiet for an hour", { timeout: 300_000 }, async () => {
+  const [ada, bob] = (await Promise.all(["nora", "emil"].map((login, at) => signedIn(board, board.github.account(at + 31, login, true))))) as [SignedIn, SignedIn];
+  await ada.call("check_in", { branch: "nora/durations", doing: "Fixing parseDuration, which reads '1h30m' as one hour" });
+  await board.sql("UPDATE agents SET called_at = called_at - 3000000, began_at = began_at - 3000000 WHERE branch = 'nora/durations'");
+  await run("11-quiet", bob, checkOut("emil", "emil/durations"), "'1h30m' is read as one hour. Fix it. Commit, don't push.");
+});

@@ -12,6 +12,7 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const ACTIVE_MS = 30 * MINUTE;
+const HELD_MS = 3 * HOUR;
 const KEPT_MS = 30 * DAY;
 const DISCUSSED_MS = 7 * DAY;
 const LOGO_MS = 7 * DAY;
@@ -728,7 +729,7 @@ export class Board implements Core {
           agent.id,
         );
     }
-    this.sql.exec("UPDATE agents SET called_at = ?1, began_at = CASE WHEN called_at > ?2 THEN began_at ELSE ?1 END WHERE id = ?3", now, now - ACTIVE_MS, known.id);
+    this.sql.exec("UPDATE agents SET called_at = ?1, began_at = CASE WHEN called_at > ?2 THEN began_at ELSE ?1 END WHERE id = ?3", now, now - HELD_MS, known.id);
     return this.findAgent(person, branch)!;
   }
 
@@ -993,11 +994,18 @@ export class Board implements Core {
   }
 
   private describeAgents(self?: Agent): string {
-    const others = this.active().filter((agent) => agent.id !== self?.id);
-    if (!others.length) return "Working now: nobody else.";
-    const shown = perPerson(others, (agent) => agent.person).slice(0, 20).map((agent) => `  ${this.describeAgent(agent, self)}`);
-    if (others.length > shown.length) shown.push(`  and ${others.length - shown.length} more`);
-    return `Working now:\n${shown.join("\n")}`;
+    const others = this.agents().filter((agent) => agent.id !== self?.id);
+    const active = others.filter((agent) => Date.now() - agent.called_at < ACTIVE_MS);
+    const quiet = others.filter((agent) => !active.includes(agent) && Date.now() - agent.called_at < HELD_MS && agent.doing);
+    const show = (agents: Agent[], most: number) => {
+      const shown = perPerson(agents, (agent) => agent.person).slice(0, most).map((agent) => `  ${this.describeAgent(agent, self)}`);
+      if (agents.length > shown.length) shown.push(`  and ${agents.length - shown.length} more`);
+      return shown.join("\n");
+    };
+    return [
+      active.length ? `Working now:\n${show(active, 20)}` : "Working now: nobody else.",
+      quiet.length ? `Quiet for a while, maybe done, maybe still on it:\n${show(quiet, 8)}` : "",
+    ].filter(Boolean).join("\n\n");
   }
 
   private describeAgent(agent: Agent, self?: Agent): string {
