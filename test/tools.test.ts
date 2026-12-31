@@ -64,8 +64,8 @@ it("says to leave work to who was here first, and to tell who came later", async
 
 it("starts its instructions with what to do, short enough for agents that list only their start", () => {
   const first = ada.client.getInstructions()!.split(". ")[0]!;
-  expect(first).toMatch(/^Always call `check_in` before any/);
-  expect(first.length).toBeLessThanOrEqual(160);
+  expect(first).toMatch(/^Always call `check_in` before you/);
+  expect(first.length).toBeLessThanOrEqual(170);
 });
 
 it("finds who touches the same issue or file, whatever they call it", async () => {

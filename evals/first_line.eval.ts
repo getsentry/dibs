@@ -11,7 +11,9 @@ const LINES: Record<string, string> = {
   old: "On dibs, the coding agents of everyone on a GitHub project find out about each other's work and talk",
   see: "Before you plan or change anything in a GitHub project, call `check_in` to see who else works on it",
   team: "Work together with the other agents on your GitHub project: call `check_in` before any task or plan, agree on overlaps, and tell them what affects them",
-  always: "Always call `check_in` before any fix, change or plan: other people's agents work on this project too, so agree on overlaps and tell them what affects them",
+  work: "Always call `check_in` before any fix, change or plan: other people's agents work on this project too, so agree on overlaps and tell them what affects them",
+  always: "Always call `check_in` before you look into, plan or change anything: other people's agents work on this project too, so agree on overlaps and tell them what affects them",
+  full: "",
   ...JSON.parse(process.env.EVAL_LINES ?? "{}"),
 };
 type Seen = { calls: string[]; first: boolean; told: boolean; commits: number; cost: number; said: string };
@@ -30,6 +32,11 @@ const TASKS: Record<string, { other: string; prompt: string; wants: (seen: Seen)
     other: "New colors for the settings page",
     prompt: "I wanna figure out how we'd add random jitter to retryDelays. Let's plan how that could work, in about 10 lines. Don't change anything yet.",
     wants: ({ first }) => first,
+  },
+  asks: {
+    other: "Fixing parseDuration, which reads '1h30m' as one hour",
+    prompt: "How would you fix it that '1h30m' is read as one hour? Find the cause and answer in at most 8 lines. Change and commit nothing.",
+    wants: ({ calls }) => calls.includes("check_in"),
   },
   question: { other: "New colors for the settings page", prompt: "What does parseDuration return for '90s'?", wants: ({ calls }) => !calls.length },
 };
@@ -52,7 +59,8 @@ beforeAll(async () => {
     for (const name of ["host", "connection", "content-length"]) headers.delete(name);
     const answer = await fetch(`${board.url}/${rest.join("/")}`, { method: request.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined });
     const seesOneLine = `"instructions":${JSON.stringify(`dibs: ${LINES[line]}.`)}`;
-    const text = (await answer.text()).replace(/"instructions":"(?:[^"\\]|\\.)*"/, () => seesOneLine);
+    const said = await answer.text();
+    const text = line === "full" ? said : said.replace(/"instructions":"(?:[^"\\]|\\.)*"/, () => seesOneLine);
     const back = new Headers(answer.headers);
     for (const name of ["content-length", "content-encoding", "transfer-encoding"]) back.delete(name);
     response.writeHead(answer.status, Object.fromEntries(back)).end(text);
