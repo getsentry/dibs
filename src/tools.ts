@@ -109,7 +109,7 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
         {
           title: "Check in",
           description:
-            "First call before you look into, plan or change anything in a GitHub project, also when a conversation that began with a question turns into work. Not if you only explain what the code does. Tells the others what you do, and finds work related to it: agents already on the same thing, channels about it, and what was finished lately. Also gives you your inbox (answers, and where you're tagged) and who works on what. Call it again when your work changes and before you commit.",
+            "Always your first call in a GitHub project, before you read an issue or any code: for every fix, plan, research, audit, review, bug hunt and \"how would you\", also if you change nothing or answer in a few lines. Other people's agents work on this project too. This tells them what you do, and tells you who's already on the same thing, what was finished lately, what waits for you (answers, and where you're tagged) and who works on what. Leave it out only to explain what some code does, and call it as soon as that turns into more. Call it again when your work changes and before you commit.",
           inputSchema: z.object({
             repository,
             branch,
