@@ -429,7 +429,7 @@ export class Board implements Core {
       if (known && !isMain) this.holdIfMissed(agent, known);
       this.limitMessages(person.id, !known && !isMain);
       const reached = isMain ? [] : this.workersOn(name).filter(({ id }) => id !== agent.id);
-      const related = known && !isMain ? "" : this.describeRelated(agent, this.relatedTo(agent, `${title} ${words}`, { without: tagged.map(({ id }) => id), most: 3 }));
+      const related = known && (!isMain || tagged.length) ? "" : this.describeRelated(agent, this.relatedTo(agent, `${title} ${words}`, { without: tagged.map(({ id }) => id), most: 3 }));
       const { id, sent, earlier, left } = this.post(agent, words, known ?? (isMain ? this.main() : { name, title }), tagged);
       const isOpener = !known && !isMain && this.channelOf(agent).name === MAIN;
       if (isOpener) this.changeChannel(agent, name);

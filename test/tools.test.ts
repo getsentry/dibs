@@ -790,3 +790,10 @@ it("reminds of a question once, however often it tags someone, and of nothing th
   expect(text).toContain("which pump?");
   expect(text).not.toContain('"@ada the pump is on main"');
 });
+
+it("suggests nothing related to who writes to someone in #main, only to who writes to everyone", async () => {
+  await carol.call("check_in", { branch: "c", doing: "Welding the fuel tank" });
+  await ada.call("check_in", { branch: "a", doing: "Seats" });
+  expect((await bob.call("post_message", { branch: "b", text: "@ada who welds the fuel tank?" })).text).not.toContain("Looks related");
+  expect((await bob.call("post_message", { branch: "b", text: "Who welds the fuel tank?" })).text).toContain("Looks related");
+});
