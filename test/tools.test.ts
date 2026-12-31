@@ -688,8 +688,11 @@ it("takes an answer from an agent that was only reminded of the question", async
   await ada.call("check_in", { branch: "old" });
   await later(60);
   expect((await ada.call("check_in", { branch: "new", doing: "Seats" })).text).toMatch(/Still waiting[^\n]+\n  m\d+ in #main, bob, 1 h ago|Still waiting[^\n]+\n  m\d+ in #main, bob, just now/);
-  await ada.call("post_message", { branch: "new", text: "@bob the red one" });
-  expect(await board.sql("SELECT * FROM tags WHERE answered = 0")).toEqual([]);
+  const [{ id }] = await board.sql("SELECT id FROM messages WHERE text = '@ada which pump?'");
+  expect((await ada.call("post_message", { branch: "new", text: "@bob heads up: seats.ts has a new name" })).text).toContain(`@bob still waits for an answer to m${id}. If this was it, name m${id}`);
+  expect(await board.sql("SELECT person FROM tags WHERE answered = 0 AND message = ?", id)).toHaveLength(1);
+  await ada.call("post_message", { branch: "new", text: `@bob m${id}: the red one` });
+  expect(await board.sql("SELECT person FROM tags WHERE answered = 0 AND message = ?", id)).toEqual([]);
 });
 
 it("reaches only the agent that wrote the message it names", async () => {

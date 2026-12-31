@@ -116,7 +116,7 @@ export type ListedMessage = Omit<BoardView["threads"][number]["messages"][number
 
 type Tagged = { id: number; login: string; agent?: Agent; isAnswer?: boolean };
 
-type Asker = Tagged & { isCited: boolean; isJustRead: boolean };
+type Asker = Tagged & { message: number; isCited: boolean; isRead: boolean; isJustRead: boolean };
 
 type Related = { agent: Agent } | { topic: Topic } | { message: Message };
 
@@ -189,7 +189,8 @@ export class Board implements Core {
     if (this.addColumn("delivered", "is_reminder", "INTEGER NOT NULL DEFAULT 0")) this.deliverWhatWasSeen();
     this.storage.transaction(() => {
       for (const agent of this.agents()) {
-        if (!this.isOnChannel(agent)) this.changeChannel(agent, "");
+        const isAway = Date.now() - agent.called_at >= HELD_MS && !this.isFollowing(agent.id, this.channelOf(agent).id);
+        if (isAway || !this.isOnChannel(agent)) this.changeChannel(agent, "");
         this.enterChannel(agent, this.channelOf(agent));
       }
     });
@@ -222,7 +223,7 @@ export class Board implements Core {
     this.sql.exec(`
       INSERT OR IGNORE INTO delivered (agent, message, at)
         SELECT members.agent, messages.id, messages.at FROM tags JOIN messages ON messages.id = tags.message
-          JOIN members ON members.thread = messages.thread AND members.seen >= messages.id
+          JOIN members ON members.thread = messages.thread AND members.seen >= messages.id AND members.agent != messages.agent
           JOIN agents ON agents.id = members.agent AND agents.person = tags.person
         WHERE tags.answered = 0;
     `);
@@ -255,7 +256,7 @@ export class Board implements Core {
   }
 
   private enterChannel(agent: Agent, { id, name }: Thread) {
-    if (name === MAIN || this.sql.exec("SELECT 1 FROM members WHERE thread = ? AND agent = ? AND follows = 1", id, agent.id).toArray().length) return;
+    if (name === MAIN || this.isFollowing(agent.id, id)) return;
     const unread = this.unread(agent, 0).find(({ thread }) => thread === id);
     this.markSeen(agent.id, id, unread ? unread.id - 1 : this.newestIn(id));
     this.follow(agent.id, id);
@@ -437,6 +438,7 @@ export class Board implements Core {
         reached.length ? `${list([...new Set(reached.map((one) => one.login))])} ${reached.length === 1 ? "works" : "work"} there and see${reached.length === 1 ? "s" : ""} it.` : "",
         ...notes,
         askers.length && !isAnswer && !named.length ? `${list([...new Set(askers.map(({ login }) => `@${login}`))])} ${askers.length === 1 ? "waits" : "wait"} for your answer in #${name}. If this was one, tag who it's for in your next message.` : "",
+        ...askers.filter(({ id, isCited, isRead }) => !isCited && !isRead && named.some((one) => one.id === id)).map(({ login, message }) => `@${login} still waits for an answer to m${message}. If this was it, name m${message} in your next message.`),
         related,
       ].filter(Boolean).join("\n");
       const history = earlier.length
@@ -450,8 +452,8 @@ export class Board implements Core {
 
   private askersOf(agent: Agent, thread: number | undefined, cited: number[]): Asker[] {
     const asked = this.sql
-      .exec<{ agent: number; person: number; name: string; is_cited: number; read_at: number | null }>(
-        `SELECT messages.agent, messages.person, messages.name, max(messages.id IN (SELECT value FROM json_each(?6))) AS is_cited,
+      .exec<{ agent: number; person: number; name: string; message: number; is_cited: number; read_at: number | null }>(
+        `SELECT messages.agent, messages.person, messages.name, max(messages.id) AS message, max(messages.id IN (SELECT value FROM json_each(?6))) AS is_cited,
            max(CASE WHEN delivered.is_reminder = 0 THEN delivered.at END) AS read_at
          FROM tags JOIN messages ON messages.id = tags.message LEFT JOIN delivered ON delivered.message = messages.id AND delivered.agent = ?2
          WHERE tags.answered = 0 AND tags.person = ?1 AND messages.agent != ?2
@@ -467,12 +469,14 @@ export class Board implements Core {
       )
       .toArray();
     const agents = new Map(this.agents().map((one) => [one.id, one]));
-    return asked.map(({ agent, person, name, is_cited, read_at }) => ({
+    return asked.map(({ agent, person, name, message, is_cited, read_at }) => ({
       id: person,
       login: authorOf(name).login,
       agent: agents.get(agent),
       isAnswer: true,
+      message,
       isCited: is_cited > 0,
+      isRead: read_at !== null,
       isJustRead: read_at !== null && Date.now() - read_at < ACTIVE_MS,
     }));
   }
@@ -1132,8 +1136,7 @@ export class Board implements Core {
     if (asked === agent.id) return true;
     const others = this.active().filter((one) => one.person === agent.person && one.id !== agent.id);
     if (asked !== null) return !others.some(({ id }) => id === asked);
-    const follows = (id: number) => this.sql.exec("SELECT 1 FROM members WHERE thread = ? AND agent = ? AND follows = 1", thread, id).toArray().length > 0;
-    return thread === this.main().id || follows(agent.id) || !others.some(({ id }) => follows(id));
+    return thread === this.main().id || this.isFollowing(agent.id, thread) || !others.some(({ id }) => this.isFollowing(id, thread));
   }
 
   private deliver(agent: number, message: number, isReminder = false) {
@@ -1181,6 +1184,10 @@ export class Board implements Core {
         agent.listed_until,
       )
       .toArray();
+  }
+
+  private isFollowing(agent: number, thread: number): boolean {
+    return this.sql.exec("SELECT 1 FROM members WHERE thread = ? AND agent = ? AND follows = 1", thread, agent).toArray().length > 0;
   }
 
   private follow(agent: number, thread: number) {
@@ -1301,7 +1308,7 @@ export class Board implements Core {
     return tagged.flatMap(({ id, agent: one }) =>
       this.messageIds(
         `agent != ?2 AND person = ?3 AND (?4 IS NULL OR agent = ?4)
-           AND ((thread = ?1 AND EXISTS (SELECT 1 FROM delivered WHERE agent = ?2 AND message = messages.id)) OR id IN (SELECT value FROM json_each(?5)))`,
+           AND ((thread = ?1 AND EXISTS (SELECT 1 FROM delivered WHERE agent = ?2 AND message = messages.id AND is_reminder = 0)) OR id IN (SELECT value FROM json_each(?5)))`,
         thread,
         agent.id,
         id,
@@ -1613,8 +1620,8 @@ function numbered(name: string, isTaken: (name: string) => boolean, mark = "-"):
   return free;
 }
 const asksBack = (text: string) => /\?(?=\s|$)/.test(text);
-const answering = (named: Tagged[], askers: Tagged[]): Tagged[] =>
-  named.map((one) => ({ ...one, isAnswer: askers.some(({ id, agent }) => id === one.id && (!one.agent || one.agent.id === agent?.id)) }));
+const answering = (named: Tagged[], askers: Asker[]): Tagged[] =>
+  named.map((one) => ({ ...one, isAnswer: askers.some(({ id, agent, isCited, isRead }) => (isCited || isRead) && id === one.id && (!one.agent || one.agent.id === agent?.id)) }));
 const topicOf = ({ name }: { name: string }) => authorOf(name).topic;
 const agentKey = (login: string, channel: string, taken: Set<string>) => numbered(`${login}:${channel}`, (one) => taken.has(one), "~");
 const isLoud = ({ isTagged, isTalk }: Unread) => Boolean(isTagged || isTalk);
