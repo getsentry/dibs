@@ -13,11 +13,6 @@ export function authorOf(name: string): Author {
   return { name, login, topic };
 }
 
-export function shownAs(name: string): string {
-  const { login, topic } = authorOf(name);
-  return topic ? `${login} (${topic})` : login;
-}
-
 const idIn = (branch: string) => /(?:^|\/)(?=[0-9a-f]*\d)([0-9a-f]{7,40})(?:-|$)/.exec(branch)?.[1];
 
 export function branchId(branch: string): string | undefined {

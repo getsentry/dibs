@@ -4,7 +4,7 @@ import type { Core, Storage } from "./host.ts";
 import { GitHubUnavailable, NotInstalled, type Repository, RepositoryApp } from "./github.ts";
 import { type Counts, isOverLimit } from "./limits.ts";
 import { findLogo, type Logo, readLogo } from "./logo.ts";
-import { authorOf, branchId, channelName, isReadable, MAIN, roomForNumber, shownAs, topicName } from "./names.ts";
+import { authorOf, branchId, channelName, isReadable, MAIN, roomForNumber, topicName } from "./names.ts";
 import { type Match, relatedTo } from "./related.ts";
 import { tagsIn } from "./tags.ts";
 import type { BoardView, ProjectOverview } from "./view.ts";
@@ -255,7 +255,7 @@ export class Board implements Core {
       const related = isWorking ? this.relatedTo(agent, `${agent.doing} ${agent.touches}`, { since: isNew ? 0 : agent.listed_until }) : [];
       const room = this.describeRoom(person.id, agent, related.flatMap(({ item }) => ("agent" in item ? item.agent.id : [])));
       return [
-        `You're an agent of ${agent.login} on ${repository.name}, and your topic is ${topicOf(agent)}.${isWorking || note ? "" : " Say what you're doing with `doing`, so others know, and to see if it's related to theirs."}${note}`,
+        `Your topic on ${repository.name} is #${topicOf(agent)}, and you post as ${agent.login}.${isWorking || note ? "" : " Say what you're doing with `doing`, so others know, and to see if it's related to theirs."}${note}`,
         this.describeRelated(agent, related) || (isWorking && isNew && room ? "Nothing here looks related, going by the words. Someone may say it in other words, so read the list below too." : ""),
         this.takeNews(agent) || "Your inbox: nothing new.",
         room || (related.length ? "" : "Nobody else works on anything here now."),
@@ -309,7 +309,9 @@ export class Board implements Core {
     const from = this.messageNumbered(asked);
     if (from) return this.showFrom(from);
     const thread = this.channel(asked);
-    return thread && this.showThread(thread);
+    if (thread) return this.showThread(thread);
+    const workers = asked.includes(":") || /^[tm]\d+$/i.test(asked) ? [] : this.workersOn(channelName(asked));
+    return workers.length ? workers.slice(0, SHOWN_RELATED).flatMap((agent) => this.showAgent(agent)).join("\n") : undefined;
   }
 
   search(person: Person, query: string): Promise<Reply> {
@@ -320,8 +322,7 @@ export class Board implements Core {
     });
   }
 
-  private find(query: string): string[] {
-    const asked = query.replace(/^(@?[\w-]+) \(([^\s()]+)\)$/, "$1:$2");
+  private find(asked: string): string[] {
     const shown = /^(?:#\S+|[tm]\d+)$/i.test(asked) ? this.showAsked(asked) : undefined;
     if (shown) return [shown];
     const { agents, person } = this.whoIs(asked);
@@ -340,31 +341,36 @@ export class Board implements Core {
     return { name: entered.repository.name, text: parts.filter(Boolean).join("\n") || (asked ? "" : "Nobody works on anything there now.") };
   }
 
-  async postMessage(person: Person, branch: string, text: string, { channel, about, mayWait }: { channel?: string; about?: string; mayWait?: boolean } = {}): Promise<Reply> {
+  async postMessage(person: Person, branch: string, text: string, { channel, about: purpose, mayWait }: { channel?: string; about?: string; mayWait?: boolean } = {}): Promise<Reply> {
     let waiting: Waiting | undefined;
     const reply = await this.answer(person, async (login) => {
       const words = this.checked(text, LONGEST_MESSAGE, "text");
-      const title = about?.trim() ? oneLine(this.checked(about, LONGEST_MESSAGE, "about"), LONGEST_TITLE) : "";
+      const title = purpose?.trim() ? oneLine(this.checked(purpose, LONGEST_MESSAGE, "about"), LONGEST_TITLE) : "";
       const asked = channel?.trim() || MAIN;
       const agent = this.arrive(person.id, login, branch);
       const known = this.channel(asked);
-      const name = known ? known.name : this.newChannel(agent, asked, title, words);
+      const workers = this.workersOn(known?.name ?? channelName(asked));
+      const about = title || oneLine(workers.find(({ doing }) => doing)?.doing ?? "", LONGEST_TITLE);
+      const name = known ? known.name : this.newChannel(agent, asked, about, words);
+      const reached = name === MAIN ? [] : workers.filter(({ id }) => id !== agent.id);
       const isMain = name === MAIN;
       const { tagged: named, notes } = await this.findTagged(agent, words);
       const askers = isMain ? this.askersOf(agent) : [];
       const isAnswer = !named.length && askers.length === 1 && Date.now() - askers[0]!.readAt < ACTIVE_MS;
-      if (isAnswer) notes.push(`Counts as your answer to @${shownAs(nameOf(askers[0]!))}, who sees it.`);
+      if (isAnswer) notes.push(`Counts as your answer to @${askers[0]!.login}, who sees it.`);
       const tagged = isAnswer
         ? askers
         : answering(named, askers);
       if (known && !isMain) this.holdIfMissed(agent, known);
       this.limitMessages(person.id, !known && !isMain);
-      const related = known && !isMain ? "" : this.describeRelated(agent, this.relatedTo(agent, `${title} ${words}`, { without: tagged.map(({ id }) => id), most: 3 }));
-      const { id, sent, earlier, left } = this.post(agent, words, known ?? (isMain ? this.main() : { name, title }), tagged);
+      const related = known && !isMain ? "" : this.describeRelated(agent, this.relatedTo(agent, `${about} ${words}`, { without: [...tagged.map(({ id }) => id), ...reached.map(({ person }) => person)], most: 3 }));
+      const { id, sent, earlier, left } = this.post(agent, words, known ?? (isMain ? this.main() : { name, title: about }), tagged);
+      for (const { id: worker } of reached) this.join(worker, id, sent - 1);
       const receipt = [
-        `Sent in ${this.nameOf(id)}${known || isMain ? "" : `, a new channel: ${inline(title)}`}.`,
+        `Sent in ${this.nameOf(id)}${known || isMain ? "" : `, a new channel: ${inline(about)}`}.`,
+        reached.length ? `Whoever works on that sees it: ${list(reached.map((one) => `${one.login}, last here ${ago(one.called_at, Date.now())}`))}.` : "",
         ...notes,
-        askers.length && !isAnswer && !named.length ? `${list(askers.map((asker) => `@${shownAs(nameOf(asker))}`))} ${askers.length === 1 ? "waits" : "wait"} for your answer in #${MAIN}. If this was one, tag who it's for in your next message.` : "",
+        askers.length && !isAnswer && !named.length ? `${list([...new Set(askers.map(({ login }) => `@${login}`))])} ${askers.length === 1 ? "waits" : "wait"} for your answer in #${MAIN}. If this was one, tag who it's for in your next message.` : "",
         related,
       ].filter(Boolean).join("\n");
       const history = earlier.length
@@ -402,6 +408,12 @@ export class Board implements Core {
     if (title) return name;
     const related = this.describeRelated(agent, this.relatedTo(agent, `${name} ${words}`, { most: 3 }));
     throw new Mistake([this.noChannel(asked), related, `To open #${name}, send this again with \`about\`: what it's for, in a few words.`].filter(Boolean).join("\n\n"));
+  }
+
+  private workersOn(topic: string | undefined): Agent[] {
+    if (!topic || topic === MAIN) return [];
+    const said = new Set(this.sql.exec<{ agent: number }>("SELECT DISTINCT agent FROM messages WHERE substr(name, instr(name, ':') + 1) = ?", topic).toArray().map(({ agent }) => agent));
+    return this.agents().filter((agent) => Date.now() - agent.called_at < RELATED_MS && (topicOf(agent) === topic || said.has(agent.id)));
   }
 
   private noChannel(asked: string): string {
@@ -1000,7 +1012,7 @@ export class Board implements Core {
       const isMain = thread.id === main;
       const isNew = !isMain && !this.sql.exec("SELECT 1 FROM members WHERE thread = ? AND agent = ?", thread.id, agent.id).toArray().length;
       const older = isNew ? this.messageIds("thread = ? AND id < ?", thread.id, message.id).length : 0;
-      const said = `#${thread.name}${isMain ? "" : ` ${inline(titleOf({ ...thread, opening: this.messagesFrom(thread.id, 1)[0]!.text }))}`}${older ? ` (\`read_channel\` has ${count(older, "earlier message")})` : ""}\n  ${shownAs(message.name)}${this.guestMark(message.person)}${isTagged ? " tagged you" : ""}, ${ago(message.at, Date.now())}:\n${quote(message.text)}`;
+      const said = `#${thread.name}${isMain ? aboutOf(message, ", about ") : ` ${inline(titleOf({ ...thread, opening: this.messagesFrom(thread.id, 1)[0]!.text }))}`}${older ? ` (\`read_channel\` has ${count(older, "earlier message")})` : ""}\n  ${authorOf(message.name).login}${this.guestMark(message.person)}${isTagged ? " tagged you" : ""}, ${ago(message.at, Date.now())}:\n${quote(message.text)}`;
       if (isMain) this.sql.exec("INSERT OR IGNORE INTO delivered (agent, message, at) VALUES (?, ?, ?)", agent.id, message.id, Date.now());
       else this.markSeen(agent.id, message.thread, message.id);
       return said;
@@ -1060,6 +1072,12 @@ export class Board implements Core {
     );
   }
 
+  private join(agent: number, thread: number, after: number) {
+    if (this.sql.exec("SELECT 1 FROM members WHERE thread = ? AND agent = ? AND follows = 1", thread, agent).toArray().length) return;
+    this.markSeen(agent, thread, after);
+    this.follow(agent, thread);
+  }
+
   private markSeen(agent: number, thread: number, message: number) {
     this.sql.exec(
       `INSERT INTO members (thread, agent, seen, follows) VALUES (?1, ?2, ?3, 0)
@@ -1073,12 +1091,12 @@ export class Board implements Core {
   private async findTagged(self: Agent, text: string): Promise<{ tagged: Tagged[]; notes: string[] }> {
     const tagged = new Map<string, Tagged>();
     const notes: string[] = [];
-    const named = [...new Map(tagsIn(text).map((tag) => [`${tag.login}:${tag.topic ?? tag.maybeTopic ?? ""}`.toLowerCase(), tag])).values()];
+    const named = [...new Map(tagsIn(text).map((tag) => [`${tag.login}:${tag.topic ?? ""}`.toLowerCase(), tag])).values()];
     if (named.length > MOST_TAGS) notes.push(`Only the first ${MOST_TAGS} tags count: ${list(named.slice(MOST_TAGS).map(({ login }) => `@${login}`))} won't see it.`);
     const asked = new Map<string, ReturnType<Board["lookUp"]>>();
     for (const { login } of named.slice(0, MOST_TAGS)) if (!asked.has(login.toLowerCase())) asked.set(login.toLowerCase(), this.lookUp(self.person, login));
     await Promise.all(asked.values());
-    for (const { login, topic, maybeTopic } of named.slice(0, MOST_TAGS)) {
+    for (const { login, topic } of named.slice(0, MOST_TAGS)) {
       const person = this.access.personNamed(login) ?? (await asked.get(login.toLowerCase())!);
       if (person === "unavailable") notes.push(`@${login}: couldn't check who that is, so they aren't tagged. Tag them again in a minute.`);
       if (person === "nobody") notes.push(`@${login}: can't open this project here, so they won't see it.`);
@@ -1086,23 +1104,18 @@ export class Board implements Core {
       if (typeof person === "string") continue;
       const theirs = this.agents().filter((agent) => agent.person === person.id && agent.id !== self.id);
       const active = theirs.filter((agent) => Date.now() - agent.called_at < ACTIVE_MS);
-      const agent = topic ? (pickAgent(theirs, topic) ?? this.earlierOn(theirs, topic)) : maybeTopic ? (agentOn(theirs, maybeTopic) ?? this.earlierOn(theirs, maybeTopic)) : undefined;
+      const agent = topic ? (pickAgent(theirs, topic) ?? theirs.find(({ id }) => this.workersOn(topic.toLowerCase()).some((one) => one.id === id))) : undefined;
       const name = agent?.name ?? person.login;
       if (tagged.has(name)) continue;
       tagged.set(name, { ...person, agent });
       const next = `${person.login}'s next agent here will see it`;
-      if (agent) notes.push(active.includes(agent) ? `@${shownAs(agent.name)} is here and sees it at their next call.` : `@${shownAs(agent.name)} was last here ${ago(agent.called_at, Date.now())}. If they don't come back, ${next}.`);
+      if (agent) notes.push(active.includes(agent) ? `@${agent.login}, on #${topicOf(agent)}, is here and sees it at their next call.` : `@${agent.login}, on #${topicOf(agent)}, was last here ${ago(agent.called_at, Date.now())}. If they don't come back, ${next}.`);
       else
         notes.push(
-          `@${person.login}: ${topic ? `none of their agents has the topic \`${oneLine(topic, 60)}\`, so this is for all of them. ` : ""}${active.length ? `reaches ${list(active.slice(0, SHOWN_PER_PERSON).map(({ name }) => shownAs(name)))}${active.length > SHOWN_PER_PERSON ? " and more" : ""}` : `not here now, ${next}`}.`,
+          `@${person.login}: ${topic ? `none of their agents has the topic \`${oneLine(topic, 60)}\`, so this is for all of them. ` : ""}${active.length ? `reaches their agents on ${list(active.slice(0, SHOWN_PER_PERSON).map((one) => `#${topicOf(one)}`))}${active.length > SHOWN_PER_PERSON ? " and more" : ""}` : `not here now, ${next}`}.`,
         );
     }
     return { tagged: [...tagged.values()], notes };
-  }
-
-  private earlierOn(agents: Agent[], topic: string): Agent | undefined {
-    const [said] = agents[0] ? this.sql.exec<{ agent: number }>("SELECT agent FROM messages WHERE person = ? AND lower(substr(name, instr(name, ':') + 1)) = ? ORDER BY id DESC LIMIT 1", agents[0].person, topic.toLowerCase()).toArray() : [];
-    return agents.find(({ id }) => id === said?.agent);
   }
 
   private async lookUp(asks: number, login: string): Promise<{ id: number; login: string } | "nobody" | "unknown" | "unavailable"> {
@@ -1329,7 +1342,7 @@ export class Board implements Core {
   private adviseOn(related: Match<Related>[], self: Agent): string {
     const isAfterSomeone = related.some(({ item }) => "agent" in item && isBefore(item.agent, self));
     const same = isAfterSomeone ? "If one who's here before you does the same thing, they have dibs: change nothing, and ask your person if you should go on or take something else. " : "";
-    return `Read it before you change anything. ${same}If your work changes something for them, tell them with \`post_message\`, tagging them, and carry on:`;
+    return `Read it before you change anything. ${same}If your work changes something for them, tell them with \`post_message\` in that channel, and carry on:`;
   }
 
   private describeMatch({ item, shared }: Match<Related>, self: Agent): string {
@@ -1337,16 +1350,16 @@ export class Board implements Core {
     if ("agent" in item) return `${this.describeWorker(item.agent, self)}.${why}`;
     if ("topic" in item) return `${this.describeTopic(item.topic, [], self.person)}.${why}`;
     const { name, person, is_work, at, text, id } = item.message;
-    return `${shownAs(name)}${this.guestMark(person)} ${is_work === DONE ? "finished" : is_work ? "worked on" : `said in #${MAIN}`} ${inline(text, 300)}, ${ago(at, Date.now())} (m${id}).${why}`;
+    return `${aboutOf(item.message)}${is_work === DONE ? " finished" : ""}: ${inline(text, 300)}, ${authorOf(name).login}${this.guestMark(person)}, ${ago(at, Date.now())} (m${id}).${why}`;
   }
 
   private describeWorker(agent: Agent, self?: Agent): string {
     const facts = [
-      agent.person === self?.person && "your person's other agent",
+      `${agent.login}${this.guestMark(agent.person)}${agent.person === self?.person ? ", your person's other agent" : ""}`,
       self && `here ${isBefore(agent, self) ? "before" : "after"} you`,
       describeActivity(agent),
     ];
-    return `${shownAs(agent.name)}${this.guestMark(agent.person)}: ${inline(agent.doing, LONGEST_DOING)}, ${facts.filter(Boolean).join(", ")}`;
+    return `#${topicOf(agent)}: ${inline(agent.doing, LONGEST_DOING)}, ${facts.filter(Boolean).join(", ")}`;
   }
 
   private working(): Agent[] {
@@ -1356,9 +1369,9 @@ export class Board implements Core {
   private describeTopic(topic: Topic, waits: Tag[], person: number): string {
     const facts = [
       count(topic.total, "message"),
-      waits.length && `waits for ${list([...new Set(waits.map((tag) => (tag.person === person ? "you" : `@${shownAs(tag.name)}`)))])}`,
+      waits.length && `waits for ${list([...new Set(waits.map((tag) => (tag.person === person ? "you" : `@${authorOf(tag.name).login}`)))])}`,
     ].filter(Boolean);
-    return `#${topic.name} ${inline(titleOf(topic), LONGEST_TITLE)} ${facts.join(", ")}. ${shownAs(topic.last_name)}${this.guestMark(topic.last_from)}: ${inline(topic.last_text, 160)} (${ago(topic.said_at, Date.now())})`;
+    return `#${topic.name} ${inline(titleOf(topic), LONGEST_TITLE)} ${facts.join(", ")}. Latest: ${inline(topic.last_text, 160)} (${authorOf(topic.last_name).login}${this.guestMark(topic.last_from)}, ${ago(topic.said_at, Date.now())})`;
   }
 
   private guestMark(person: number): string {
@@ -1366,14 +1379,15 @@ export class Board implements Core {
   }
 
   private showMessage(message: Message): string {
-    return `m${message.id} ${shownAs(message.name)}${this.guestMark(message.person)}${message.is_work === DONE ? " finished" : message.is_work ? " works on" : ""}, ${ago(message.at, Date.now())}:\n${quote(message.text)}`;
+    const about = message.thread === this.main().id ? aboutOf(message) : "";
+    return `m${message.id} ${about && `${about}${message.is_work === DONE ? " finished" : ""}, `}${authorOf(message.name).login}${this.guestMark(message.person)}, ${ago(message.at, Date.now())}:\n${quote(message.text)}`;
   }
 
   private showThread(thread: Thread): string {
     const messages = this.pageBefore(thread.id, Number.MAX_SAFE_INTEGER);
     const waits = this.openTags().filter((tag) => tag.thread === thread.id);
     const title = inline(titleOf({ ...thread, opening: this.messagesFrom(thread.id, 1)[0]?.text ?? "" }));
-    return `#${thread.name} ${title}${waits.length ? `, waits for ${list([...new Set(waits.map(({ name }) => `@${shownAs(name)}`))])}` : ""}${this.noteOlder(thread.id, messages[0])}\n${messages.map((message) => this.showMessage(message)).join("\n")}`;
+    return `#${thread.name} ${title}${waits.length ? `, waits for ${list([...new Set(waits.map(({ name }) => `@${authorOf(name).login}`))])}` : ""}${this.noteOlder(thread.id, messages[0])}\n${messages.map((message) => this.showMessage(message)).join("\n")}`;
   }
 
   private noteOlder(thread: number, first: Message | undefined): string {
@@ -1398,7 +1412,7 @@ export class Board implements Core {
     const latest = this.sql.exec<Message>("SELECT * FROM (SELECT * FROM messages WHERE agent = ? ORDER BY id DESC LIMIT ?) ORDER BY id", agent.id, SHOWN_RECENT).toArray();
     const doing = agent.finished_at ? `finished ${ago(agent.finished_at, Date.now())}` : describeActivity(agent);
     return [
-      `${shownAs(agent.name)}${this.guestMark(agent.person)}, on branch ${agent.branch}, ${doing}.${agent.doing && !agent.finished_at ? ` Works on ${inline(agent.doing, LONGEST_DOING)}.` : ""}`,
+      `#${topicOf(agent)}: ${agent.login}${this.guestMark(agent.person)}, on branch ${agent.branch}, ${doing}.${agent.doing && !agent.finished_at ? ` Works on ${inline(agent.doing, LONGEST_DOING)}.` : ""}`,
       this.showFound(latest, "Latest messages"),
     ];
   }
@@ -1477,8 +1491,8 @@ function numbered(name: string, isTaken: (name: string) => boolean): string {
 }
 const answering = (named: Tagged[], askers: Tagged[]): Tagged[] =>
   named.map((one) => ({ ...one, isAnswer: askers.some(({ id, agent }) => id === one.id && (!one.agent || one.agent.id === agent?.id)) }));
-const nameOf = ({ agent, login }: Tagged) => agent?.name ?? login;
-const topicOf = ({ name }: Agent) => authorOf(name).topic;
+const topicOf = ({ name }: { name: string }) => authorOf(name).topic;
+const aboutOf = (message: Message, before = "") => (topicOf(message) ? `${before}#${topicOf(message)}` : "");
 const inboxOf = ({ unread, askedIn, seen, open }: { unread: number; askedIn: number | null; seen: number; open?: Set<number> }) => unread + (!open && askedIn !== null && askedIn <= seen ? 1 : 0);
 const isUnread = ({ id, person }: Message, reader: number, { seen, open }: { seen: number; open?: Set<number> }) => (open ? open.has(id) : id > seen && person !== reader);
 const asViewed = ({ id, name, text, at, person, is_work }: Message, viewer: number, role: Role) => ({ id, person, ...authorOf(name), text, at, isWork: is_work > 0, isDone: is_work === DONE, canDelete: role === "admin" || person === viewer });
@@ -1499,10 +1513,9 @@ const describeActivity = ({ called_at }: Agent) => {
   return `last here ${ago(called_at, Date.now())}${isQuiet ? ", so maybe done, maybe still on it" : ""}`;
 };
 const list = (names: string[]) => names.slice(0, 20).join(", ");
-const agentOn = (agents: Agent[], topic: string) => agents.find((agent) => [topicOf(agent), agent.branch].some((name) => name.toLowerCase() === topic.toLowerCase()));
 function pickAgent(agents: Agent[], topic: string): Agent | undefined {
   const start = topic.replace(/[^A-Za-z0-9]+$/, "").toLowerCase();
-  const exact = agentOn(agents, topic) ?? agentOn(agents, start);
+  const exact = agents.find((agent) => [topicOf(agent), agent.branch].some((name) => [topic.toLowerCase(), start].includes(name.toLowerCase())));
   if (exact) return exact;
   const starts = agents.filter((agent) => [topicOf(agent), agent.branch].some((name) => start.length >= 4 && name.toLowerCase().startsWith(start)));
   return starts.length === 1 ? starts[0] : undefined;

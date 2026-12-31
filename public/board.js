@@ -164,7 +164,6 @@ function deleteForm(message) {
 }
 
 const nick = (login, isWork) => make("span", { class: `nick ${colorOf(login) ?? ""}`, title: login }, isWork && "* ", login);
-const calledOf = ({ login, topic }) => (topic ? `${login} (${topic})` : login);
 
 function unfold(key) {
   const button = make("button", { type: "button", "data-key": `more-${key}` }, "[more]");
@@ -181,6 +180,7 @@ function line(message, { repository = view.repository, channel, day }) {
   const key = `${repository}-${message.id}`;
   const text = unfolded.has(key) ? message.text : cut(message.text);
   const classes = ["line", message.isWork && "work", !message.isWork && isTagged(message.text) && message.person !== view.you.id && "tagged", message.isUnread && "fresh"];
+  const isInMain = channel ? channel === MAIN : isHome || place().name === MAIN;
   return make(
     "article",
     { class: classes.filter(Boolean).join(" "), "data-line": key },
@@ -190,7 +190,7 @@ function line(message, { repository = view.repository, channel, day }) {
       "div",
       { class: "said" },
       channel && [make("a", { class: "where", href: addressOf(repository, channel), "data-key": `where-${key}` }, `#${channel}`), " "],
-      message.topic && make("em", {}, `${message.topic}${message.isDone ? " finished" : ""}: `),
+      isInMain && message.topic && make("em", {}, `${message.topic}${message.isDone ? " finished" : ""}: `),
       said(text),
       text !== message.text && [" ", unfold(key)],
       !isHome && !found && message.canDelete && [" ", deleteForm(message)],
@@ -203,7 +203,7 @@ const archive = (thread) => `/${view.repository}/messages${thread ? `?thread=${t
 function opened(from) {
   return view.threads
     .filter((thread) => thread.name !== MAIN && thread.openedAt >= from)
-    .map((thread) => ({ at: thread.openedAt, row: () => notice(`${thread.startedBy.login} opened `, link(`#${thread.name}`, `opened-${thread.id}`, `#${thread.name}`), `: ${thread.title}`) }));
+    .map((thread) => ({ at: thread.openedAt, row: () => notice("new channel ", link(`#${thread.name}`, `opened-${thread.id}`, `#${thread.name}`), `: ${thread.title}`) }));
 }
 
 function channelRows({ channel, name }) {
@@ -224,7 +224,7 @@ function channelRows({ channel, name }) {
     }
     rows.push(message ? line(message, { day }) : row());
   }
-  if (channel.waitsFor.length) rows.push(notice(`waiting for ${channel.waitsFor.map((one) => `@${calledOf(one)}`).join(", ")}`));
+  if (channel.waitsFor.length) rows.push(notice(`waiting for ${[...new Set(channel.waitsFor.map(({ login }) => `@${login}`))].join(", ")}`));
   return rows;
 }
 

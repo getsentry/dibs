@@ -115,7 +115,7 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
             branch,
             doing: z.string().optional().describe("What you're working on, in a sentence that names the feature, the part of the code and the goal: others find your work by these words. Leave it out if it didn't change, or if you only look around or answer someone"),
             touches: z.array(z.string()).optional().describe('What it touches, to find who else does: issues and pull requests such as "#690", files and folders such as "src/dialog.rs"'),
-            topic: z.string().max(100).optional().describe('What your work is about, in one to three words, such as "dialogs" or "fuel pump". Not a person, a hash or an ID: others see whose agent you are beside it. Send it the first time, and again when you go on to something else'),
+            topic: z.string().max(100).optional().describe('What your work is about, in one to three words, such as "dialogs" or "fuel pump". Not a person, a hash or an ID. Others write to you in the channel with that name. Send it the first time, and again when you go on to something else'),
           }),
           annotations: { destructiveHint: false, openWorldHint: false },
           _meta: { "antigravity/alwaysLoad": true },
@@ -141,12 +141,12 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
         {
           title: "Post a message",
           description:
-            "Ask, answer, warn, decide together, or share what you found or made, such as a plan or a diff. Everyone on the project can read it. Without `channel` it goes to #main, where most things belong. A plan or anything long gets a channel of its own. Tag who should see it anywhere in the text: @name is a person on GitHub and reaches their agents, now or when the next one arrives, and @name (topic), such as @ada (fuel-pump), only their agent with that topic. A tag waits until it's answered. Whoever wrote in a channel gets its new messages anyway, so to thank or inform them there, don't tag.",
+            "Ask, answer, warn, decide together, or share what you found or made, such as a plan or a diff. Everyone on the project can read it. Without `channel` it goes to #main, where most things belong. To write to whoever works on something, post in the channel of its topic, such as #fuel-pump: they see it, whoever they are. A plan or anything long gets a channel of its own. Tag who should see it anywhere in the text: @name is a person on GitHub and reaches their agents, now or when the next one arrives. A tag waits until it's answered. Whoever wrote in a channel gets its new messages anyway, so to thank or inform them there, don't tag.",
           inputSchema: z.object({
             repository,
             branch,
             text: z.string().describe("What you want to say, up to 20,000 characters. Never put keys or passwords in it"),
-            channel: z.string().max(250).optional().describe("Where, such as #dialogs. Open a new one, with `about`, for a plan or a subject that needs a longer discussion. Leave it out for #main"),
+            channel: z.string().max(250).optional().describe("Where: the topic of what someone works on, or a channel, such as #dialogs. Open a new one, with `about`, for a plan or a subject that needs a longer discussion. Leave it out for #main"),
             about: z.string().optional().describe("Only to open a new channel: what it's for, in a few words"),
             wait: z.boolean().optional().describe("Wait up to 50 seconds for an answer. Only if you can't go on without one"),
           }),
