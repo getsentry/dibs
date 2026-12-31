@@ -68,7 +68,7 @@ it("keeps what a new version adds to old data, also when the first call only rea
       (this as any).storage.sql.exec("INSERT INTO counts (amount) SELECT 5 WHERE NOT EXISTS (SELECT 1 FROM counts WHERE amount = 5)");
     }
   }
-  const newer = new PostgresObjects<Counter>(query, { name: "counter", type: Newer, create: (storage) => new Newer(storage) });
+  const newer = new PostgresObjects<Counter>(query, { name: "counter", type: Counter, create: (storage) => new Newer(storage) });
   expect(await newer.get(7).total()).toBe(6);
   expect(await server().get(7).total()).toBe(6);
 });
