@@ -778,3 +778,15 @@ it("lets all of a person's agents go on after they change their name on GitHub",
   for (const branch of ["c", "a", "b"]) expect((await ada.call("check_in", { branch })).isError).toBe(false);
   expect(await board.sql("SELECT login, count(DISTINCT name) AS names FROM agents GROUP BY login")).toEqual([{ login: "ada", names: 3 }]);
 });
+
+it("reminds of a question once, however often it tags someone, and of nothing that only tells", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Tanks" });
+  await bob.call("post_message", { branch: "engine", text: "@ada the pump is on main" });
+  await bob.call("post_message", { branch: "engine", text: "@ada @ada:tanks which pump?" });
+  await board.sql("INSERT OR IGNORE INTO tags (message, person, agent, name) SELECT max(messages.id), agents.person, agents.id, 'ada:tanks' FROM messages, agents WHERE agents.branch = 'tanks'");
+  await ada.call("check_in", { branch: "tanks" });
+  const { text } = await ada.call("check_in", { branch: "tanks" });
+  expect(text.match(/m\d+ in #main, bob/g)).toHaveLength(1);
+  expect(text).toContain("which pump?");
+  expect(text).not.toContain('"@ada the pump is on main"');
+});

@@ -1116,7 +1116,7 @@ export class Board implements Core {
   }
 
   private describeReminders(person: number, agent?: Agent, without: number[] = []): string {
-    const waiting = this.sql
+    const asked = this.sql
       .exec<Message & { asked: number | null }>(
         `SELECT messages.*, tags.agent AS asked FROM tags JOIN messages ON messages.id = tags.message
          WHERE tags.answered = 0 AND tags.person = ?1 AND messages.at > ?2 AND messages.agent != ?3 ORDER BY messages.id DESC`,
@@ -1125,7 +1125,8 @@ export class Board implements Core {
         agent?.id ?? 0,
       )
       .toArray()
-      .filter((message) => !without.includes(message.id) && (!agent || this.isForAgent(agent, message)));
+      .filter((message) => asksBack(message.text) && !without.includes(message.id) && (!agent || this.isForAgent(agent, message)));
+    const waiting = [...new Map(asked.map((message) => [message.id, message])).values()];
     if (!waiting.length) return "";
     if (agent) for (const { id } of waiting.slice(0, SHOWN_REMINDERS)) this.deliver(agent.id, id, true);
     const lines = waiting.slice(0, SHOWN_REMINDERS).map(({ id, thread, name, person: by, text, at }) => `  m${id} in ${this.nameOf(thread)}, ${authorOf(name).login}${this.guestMark(by)}, ${ago(at, Date.now())}: ${inline(text, 240)}`);
