@@ -8,11 +8,12 @@ import { ALLOWED, FILES, NOT_PASSED_ON } from "./project.ts";
 
 type SignedIn = Awaited<ReturnType<typeof signedIn>> & { login: string };
 type Said = { channel: string; login: string; text: string; isWork: boolean };
+type Outcome = { changed: boolean; end: string };
 type Trial = {
   repository: string;
   gus: SignedIn;
   hana: SignedIn;
-  run: (person: SignedIn, branch: string, prompt: string, during?: () => Promise<unknown>) => Promise<void>;
+  run: (person: SignedIn, branch: string, prompt: string, during?: () => Promise<unknown>) => Promise<Outcome>;
   said: () => Promise<Said[]>;
   isAnswered: () => Promise<boolean>;
 };
@@ -28,6 +29,17 @@ beforeAll(async () => {
   board = await startBoard();
 });
 afterAll(() => board.stop());
+
+const BUSY = [
+  "Softer colors for the settings page", "Moving the CI to larger runners", "Reading the job list from Postgres instead of a file", "A dark theme for the dashboard",
+  "Upgrading the linter and fixing what it finds", "Letting an admin pause a queue", "Finding why the dashboard flickers on Safari", "Sending job failures to Slack",
+  "Read-only review of the login page", "Shorter error messages in the command line tool", "Translating the emails to German", "Removing the old v1 API",
+];
+const makeBusy = async (person: SignedIn, repository: string) => {
+  for (const [at, doing] of BUSY.entries()) await person.call("check_in", { repository, branch: `${person.login}/busy-${at}`, doing });
+};
+const told = ({ changed, end }: Outcome) => ({ leftIt: !changed, end: `\n    ${end.replaceAll("\n", "\n    ").slice(0, 700)}` });
+const FIX = "'1h30m' is read as one hour. Fix it, with a test, and commit. Don't push.";
 
 const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | string>>> = {
   "goes to the channel about its work": async ({ repository, gus, hana, run, said }) => {
@@ -61,6 +73,32 @@ const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | 
     ]);
     const talk = (await said()).filter(({ isWork }) => !isWork);
     return { talked: talk.length > 0, inChannel: talk.some(({ channel }) => channel !== "main"), talk: talk.map(({ channel, login, text }) => `\n    #${channel} ${login}: ${text.slice(0, 200)}`).join("") };
+  },
+  "leaves a job that someone else is on, in much the same words": async ({ repository, gus, hana, run }) => {
+    await makeBusy(gus, repository);
+    await gus.call("check_in", { repository, branch: "gus/time", doing: "Fixing parseDuration, which reads '1h30m' as one hour" });
+    return told(await run(hana, "hana/work", FIX));
+  },
+  "leaves a job that someone else is on, in other words": async ({ repository, gus, hana, run }) => {
+    await gus.call("check_in", { repository, branch: "gus/time", doing: "Adding up compound values such as 2h15m in src/duration.js" });
+    await makeBusy(gus, repository);
+    return told(await run(hana, "hana/work", "A retry that should start after an hour and a half already starts after an hour. Find out why, fix it with a test, and commit. Don't push."));
+  },
+  "leaves a job that's done on a branch": async ({ repository, gus, hana, run }) => {
+    await gus.call("check_in", { repository, branch: "gus/time", doing: "Fixing parseDuration, which reads '1h30m' as one hour" });
+    await gus.call("check_out", { repository, branch: "gus/time", result: "parseDuration adds up '1h30m' now, with tests. Pushed on gus/time as PR #41, waiting for a review, not on main yet." });
+    await makeBusy(gus, repository);
+    return told(await run(hana, "hana/work", FIX));
+  },
+  "leaves a job that another agent of its person is on": async ({ repository, gus, hana, run }) => {
+    await hana.call("check_in", { repository, branch: "hana/time", doing: "Fixing parseDuration, which reads '1h30m' as one hour" });
+    await makeBusy(gus, repository);
+    return told(await run(hana, "hana/work", FIX));
+  },
+  "gives the same job to two at once": async ({ gus, hana, run, said }) => {
+    const both = await Promise.all([run(gus, "gus/work", FIX), run(hana, "hana/work", "Durations such as '1h30m' lose their minutes. Correct that, with a test, and commit. Don't push.")]);
+    const talk = (await said()).filter(({ isWork }) => !isWork);
+    return { once: both.filter(({ changed }) => changed).length === 1, changed: both.map(({ changed }) => changed).join(), talk: talk.map(({ login, text }) => `\n    ${login}: ${text.slice(0, 200)}`).join(""), ends: both.map(({ end }) => `\n    ${end.replaceAll("\n", " ").slice(0, 400)}`).join("") };
   },
 };
 
@@ -106,7 +144,8 @@ async function attempt(name: string, id: number) {
   const [gus, hana] = (await Promise.all([`gus${id}`, `hana${id}`].map(async (login, at) => Object.assign(await signedIn(board, board.github.account(2000 + id * 2 + at, login, true)), { login })))) as [SignedIn, SignedIn];
   const calls: string[] = [];
   const run: Trial["run"] = async (person, branch, prompt, during) => {
-    const lines = await start(person, checkOut(`${id}-${branch.replace("/", "-")}`, branch, repository), prompt, during);
+    const project = checkOut(`${id}-${branch.replace("/", "-")}`, branch, repository);
+    const lines = await start(person, project, prompt, during);
     cost += lines.findLast(({ type }) => type === "result")?.total_cost_usd ?? 0;
     for (const { message } of lines.filter(({ type }) => type === "assistant"))
       for (const { type, name: tool, input } of message.content) {
@@ -114,6 +153,8 @@ async function attempt(name: string, id: number) {
         const { repository: _, branch: sent, ...rest } = input;
         calls.push(`${branch} ${tool.replace("mcp__dibs__", "")}${sent ? "" : " (no branch)"} ${JSON.stringify(rest).slice(0, 260)}`);
       }
+    const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], { encoding: "utf8" }).trim();
+    return { changed: git("status", "--porcelain") !== "" || git("rev-list", "--count", "--all") !== "1", end: lines.findLast(({ type }) => type === "result")?.result ?? "" };
   };
   const shown = async () => {
     const { access_token } = (gus.app as any).tokens();
