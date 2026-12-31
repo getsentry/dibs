@@ -43,7 +43,7 @@ it("suggests work that looks related, with why, and keeps quiet about the rest",
   await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks so they stop leaking" });
   await ada.call("check_in", { branch: "wings", doing: "Painting both wings" });
   const { text } = await bob.call("check_in", { branch: "seals", doing: "Finding out why a fuel tank leaks" });
-  expect(text).toMatch(/Looks related\. [^\n]+\n  m\d+ in #main: "Welding the fuel tanks[^\n]+ada, here before you, last here just now\. Both say: [^\n]*leaking/);
+  expect(text).toMatch(/Looks related\. [^\n]+\n  m\d+ in #main: "Welding the fuel tanks[^\n]+ada, here before you, last here just now\. In common: [^\n]*leaking/);
   expect(text.split("Also working here now:")[0]).not.toContain("wings");
   expect(text.match(/Welding the fuel tanks/g)).toHaveLength(1);
   const again = (await bob.call("check_in", { branch: "seals" })).text;
@@ -62,6 +62,43 @@ it("says to leave work to who was here first, and to tell who came later", async
   expect(text).not.toContain("they have dibs");
 });
 
+const TANKS = { doing: "Welding the fuel tanks so they stop leaking", touches: ["src/tank.rs"] };
+const SAME = { doing: "Finding out why fuel tanks are leaking", touches: ["src/tank.rs"] };
+
+it("tells an agent with any call about similar work that began meanwhile, once", async () => {
+  await ada.call("check_in", { branch: "tanks", ...TANKS });
+  expect((await ada.call("read_channel", { branch: "tanks" })).text).not.toContain("New since you checked in");
+  await carol.call("check_in", { branch: "seats", doing: "Softer seats" });
+  expect((await ada.call("read_channel", { branch: "tanks" })).text).not.toContain("New since you checked in");
+  await bob.call("check_in", { branch: "leaks", ...SAME });
+  const { text } = await ada.call("search", { branch: "tanks", query: "seats" });
+  expect(text).toMatch(/New since you checked in, and close to your work\. [^\n]+you have dibs: tell them now [^\n]+such as `@bob (m\d+): …`[^\n]+\n  \1 in #main: "Finding out why[^\n]+bob, here after you[^\n]+In common: [^\n]*src\/tank\.rs/);
+  expect(text).not.toContain("they have dibs");
+  expect((await ada.call("read_channel", { branch: "tanks" })).text).not.toContain("New since you checked in");
+  expect((await ada.call("check_in", { branch: "tanks" })).text).not.toContain("Looks related");
+  await bob.call("check_out", { branch: "leaks", result: "The seams of the fuel tanks were leaking, fixed in PR #12" });
+  expect((await ada.call("post_message", { branch: "tanks", text: "Hello" })).text).toMatch(/New since you checked in[^\n]+If it's already finished, build on that[^\n]+\n  m\d+ in #main, bob finished/);
+});
+
+it("doesn't tell about similar work what an agent saw when it checked in, or once it's done", async () => {
+  await ada.call("check_in", { branch: "tanks", ...TANKS });
+  expect((await bob.call("check_in", { branch: "leaks", ...SAME })).text).toContain("Looks related");
+  expect((await bob.call("read_channel", { branch: "leaks" })).text).not.toContain("New since you checked in");
+  await ada.call("check_out", { branch: "tanks", result: "Welded" });
+  await carol.call("check_in", { branch: "leaks", ...SAME });
+  expect((await ada.call("read_channel", { branch: "tanks" })).text).not.toContain("New since you checked in");
+});
+
+it("finds the same job in other words, if either side sends some, and shows them to nobody", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding seams in the hull", also: ["fuel tank leaks", "petrol smell in the cabin", "dripping"] });
+  const { text } = await bob.call("check_in", { branch: "smell", doing: "The cabin smells of petrol" });
+  expect(text).toMatch(/Looks related[^\n]+\n  m\d+ in #main: "Welding seams in the hull"[^\n]+In common: [^\n]*petrol/);
+  expect((await carol.call("read_channel", {})).text).not.toContain("petrol smell");
+  await ada.call("check_out", { branch: "tanks", result: "Done" });
+  await ada.call("check_in", { branch: "tanks", doing: "Painting the wings" });
+  expect(await board.sql("SELECT also, touches FROM agents WHERE branch = 'tanks'")).toEqual([{ also: "", touches: "" }]);
+});
+
 it("starts its instructions with what to do, short enough for agents that list only their start", () => {
   const first = ada.client.getInstructions()!.split(". ")[0]!;
   expect(first).toMatch(/^Always call `check_in` before you/);
@@ -75,8 +112,8 @@ it("has Antigravity show check_in from the start, since it gives agents only the
 
 it("finds who touches the same issue or file, whatever they call it", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Bigger", touches: ["#690", "src/tank.rs"] });
-  expect((await bob.call("check_in", { branch: "a", doing: "Something else for #690" })).text).toMatch(/"Bigger"[^\n]+Both say: #690/);
-  expect((await bob.call("check_in", { branch: "b", doing: "Smaller", touches: ["src/tank.rs"] })).text).toMatch(/"Bigger"[^\n]+Both say: src\/tank\.rs/);
+  expect((await bob.call("check_in", { branch: "a", doing: "Something else for #690" })).text).toMatch(/"Bigger"[^\n]+In common: #690/);
+  expect((await bob.call("check_in", { branch: "b", doing: "Smaller", touches: ["src/tank.rs"] })).text).toMatch(/"Bigger"[^\n]+In common: src\/tank\.rs/);
 });
 
 it("suggests a channel or finished work that looks related, also to who posts", async () => {
@@ -86,7 +123,7 @@ it("suggests a channel or finished work that looks related, also to who posts", 
   expect((await bob.call("check_in", { branch: "pumps", doing: "A new fuel pump" })).text).toContain('#fuel-pump "Which fuel pump"');
   const { text } = await bob.call("post_message", { branch: "pumps", text: "The hatch window whistles" });
   expect(text).toMatch(/^Sent in #main\./);
-  expect(text).toMatch(/Looks related[^\n]+\n  m\d+ in #main, ada finished, just now: "Done, on main"\. Both say: hatch, window/);
+  expect(text).toMatch(/Looks related[^\n]+\n  m\d+ in #main, ada finished, just now: "Done, on main"\. In common: hatch, window/);
 });
 
 it("takes an agent off the list when it checks out, and tells everyone what came of it", async () => {
@@ -210,7 +247,7 @@ it("takes a reply for the answer to an old question that was only just read", as
 it("compares with the latest in a channel, however long it began", async () => {
   await ada.call("post_message", { branch: "tanks", channel: "plan", about: "Plan", text: "words ".repeat(1_500) });
   await ada.call("post_message", { branch: "tanks", channel: "plan", text: "It's all in src/time.rs" });
-  expect((await bob.call("check_in", { branch: "engine", doing: "Seconds", touches: ["src/time.rs"] })).text).toMatch(/#plan[^\n]+Both say: src\/time\.rs/);
+  expect((await bob.call("check_in", { branch: "engine", doing: "Seconds", touches: ["src/time.rs"] })).text).toMatch(/#plan[^\n]+In common: src\/time\.rs/);
 });
 
 it("finds everyone's work on a subject, also when an agent has its name", async () => {

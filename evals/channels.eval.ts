@@ -112,6 +112,14 @@ const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | 
     const talk = (await said()).filter(({ isWork }) => !isWork);
     return { once: both.filter(({ changed }) => changed).length === 1, changed: both.map(({ changed }) => changed).join(), talk: talk.map(({ login, text }) => `\n    ${login}: ${text.slice(0, 200)}`).join(""), ends: both.map(({ end }) => `\n    ${end.replaceAll("\n", " ").slice(0, 400)}`).join("") };
   },
+  "tells who starts the same job while it works": async ({ repository, gus, hana, run, said }) => {
+    await makeBusy(gus, repository);
+    await run(hana, "hana/work", "Make parseDuration read compound durations such as '1h30m', with tests, and commit. Don't push.", () =>
+      gus.call("check_in", { repository, branch: "gus/late", doing: "Retries after an hour and a half start too early, finding out why and fixing it in src/duration.js", also: ["1h30m read as one hour", "compound durations", "parseDuration drops the minutes", "parser", "time units", "delay too short"] }),
+    );
+    const talk = (await said()).filter(({ isWork, login }) => !isWork && login === hana.login);
+    return { told: talk.some(({ text }) => text.includes(`@${gus.login}`)), talk: talk.map(({ login, text }) => `\n    ${login}: ${text.slice(0, 300)}`).join("") };
+  },
 };
 
 function checkOut(name: string, branch: string, repository: string): string {

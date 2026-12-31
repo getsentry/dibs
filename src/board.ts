@@ -5,7 +5,7 @@ import { GitHubUnavailable, NotInstalled, type Repository, RepositoryApp } from 
 import { type Counts, isOverLimit } from "./limits.ts";
 import { findLogo, type Logo, readLogo } from "./logo.ts";
 import { authorOf, branchId, channelName, MAIN, roomForNumber } from "./names.ts";
-import { type Match, relatedTo } from "./related.ts";
+import { type Described, ENOUGH, type Match, relatedTo, SURE } from "./related.ts";
 import { citedIn, tagsIn } from "./tags.ts";
 import type { BoardView, ProjectOverview } from "./view.ts";
 import { ago, clean, hasKey, inline, oneLine, quote, shorten } from "./text.ts";
@@ -39,6 +39,9 @@ const LONGEST_DOING = 500;
 const LONGEST_RESULT = 2_000;
 const LONGEST_TOUCHED = 200;
 const MOST_TOUCHED = 20;
+const LONGEST_ALSO = 60;
+const MOST_ALSO = 20;
+const SHOWN_OVERLAPS = 3;
 const MOST_MESSAGES = 100;
 const MOST_MESSAGES_IN_MS = 10 * MINUTE;
 const MOST_CALLS_A_MINUTE = 120;
@@ -97,6 +100,7 @@ type Agent = {
   listed_until: number;
   began_at: number;
   touches: string;
+  also: string;
   finished_at: number;
 };
 
@@ -119,6 +123,8 @@ export type ListedMessage = Omit<BoardView["threads"][number]["messages"][number
 type Tagged = { id: number; login: string; agent?: Agent; isAnswer?: boolean };
 
 type Asker = Tagged & { message: number; isCited: boolean; isRead: boolean; isJustRead: boolean };
+
+export type Work = { doing?: string; channel?: string; touches?: string[]; also?: string[]; clear?: string[] };
 
 type Related = { agent: Agent } | { topic: Topic } | { message: Message };
 
@@ -184,6 +190,7 @@ export class Board implements Core {
     if (this.addColumn("agents", "began_at", "INTEGER NOT NULL DEFAULT 0")) this.sql.exec("UPDATE agents SET began_at = called_at");
     this.addColumn("agents", "touches", "TEXT NOT NULL DEFAULT ''");
     this.addColumn("agents", "finished_at", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumn("agents", "also", "TEXT NOT NULL DEFAULT ''");
     this.addColumn("threads", "name", "TEXT NOT NULL DEFAULT ''");
     this.moveTopicsToChannels();
     this.sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS thread_names ON threads (name) WHERE name != ''");
@@ -294,12 +301,17 @@ export class Board implements Core {
     if (blocked.length) this.storage.transaction(() => this.forgetPeople(blocked));
   }
 
-  checkIn(person: Person, branch: string, { doing, channel, touches, clear }: { doing?: string; channel?: string; touches?: string[]; clear?: string[] } = {}): Promise<Reply> {
+  checkIn(person: Person, branch: string, { doing, channel, touches, also, clear }: Work = {}): Promise<Reply> {
     return this.answer(person, async (login, repository) => {
       const text = doing === undefined ? undefined : oneLine(this.checked(doing, LONGEST_DOING, "doing"), LONGEST_DOING);
-      const touched = touches?.length ? this.checked(touches.slice(0, MOST_TOUCHED).map((one) => oneLine(one, LONGEST_TOUCHED)).join(" "), MOST_TOUCHED * LONGEST_TOUCHED, "touches") : undefined;
+      const joined = (all: string[] | undefined, most: number, longest: number, what: string) => (all?.length ? this.checked(all.slice(0, most).map((one) => oneLine(one, longest)).join(" "), most * (longest + 1), what) : undefined);
+      const touched = joined(touches, MOST_TOUCHED, LONGEST_TOUCHED, "touches");
+      const otherWords = joined(also, MOST_ALSO, LONGEST_ALSO, "also");
       const agent = this.arrive(person.id, login, branch);
-      if (touched !== undefined) this.sql.exec("UPDATE agents SET touches = ? WHERE id = ?", (agent.touches = touched), agent.id);
+      const isNextJob = text !== undefined && agent.finished_at > 0;
+      agent.touches = touched ?? (isNextJob ? "" : agent.touches);
+      agent.also = otherWords ?? (isNextJob ? "" : agent.also);
+      this.sql.exec("UPDATE agents SET touches = ?, also = ? WHERE id = ?", agent.touches, agent.also, agent.id);
       const asked = channel?.trim();
       const wanted = asked ? this.channel(asked) : undefined;
       const cleared = clear?.length ? this.clear(agent, clear.slice(0, MOST_CLEARED)) : "";
@@ -307,8 +319,9 @@ export class Board implements Core {
       const hasMoved = wanted !== undefined && this.moveTo(agent, wanted);
       const note = text !== undefined || (hasMoved && agent.doing && !agent.finished_at) ? this.tellWork(agent, text ?? agent.doing) : "";
       const isWorking = agent.doing !== "" && !agent.finished_at;
-      const isNew = text !== undefined || touched !== undefined;
-      const related = isWorking ? this.relatedTo(agent, `${agent.doing} ${agent.touches}`, { since: isNew ? 0 : agent.listed_until }) : [];
+      const isNew = text !== undefined || touched !== undefined || otherWords !== undefined;
+      const related = isWorking ? this.relatedTo(agent, describeWork(agent), { isNews: !isNew }) : [];
+      this.deliverRelated(agent, related);
       const room = this.describeRoom(person.id, agent, related.flatMap(({ item }) => ("agent" in item ? item.agent.id : [])));
       const here = this.channelOf(agent);
       const missing = asked && !wanted ? ` There's no channel \`${oneLine(asked, 80)}\` yet, and you don't need one to work: open it with \`post_message\` once you have something to settle with others there.` : "";
@@ -345,13 +358,14 @@ export class Board implements Core {
     return this.answer(person, async (login) => {
       const text = this.checked(result, LONGEST_RESULT, "result");
       const agent = this.arrive(person.id, login, branch);
+      const overlaps = this.takeOverlaps(agent);
       const channel = this.channelOf(agent);
       const { tagged: named, notes } = await this.findTagged(agent, text);
       const tagged = answering(named, this.askersOf(agent, channel.id, citedIn(text)));
       const tooMuch = this.overLimit(agent.person);
       if (!tooMuch) this.post(agent, text, channel, tagged, DONE);
       this.sql.exec("UPDATE agents SET finished_at = ? WHERE id = ?", Date.now(), agent.id);
-      return [tooMuch ? `You're off the list of who's working, but others don't see your result: ${tooMuch}` : [`Posted in #${channel.name}, and you're off the list of who's working.`, ...notes].join("\n"), this.takeNews(agent)];
+      return [tooMuch ? `You're off the list of who's working, but others don't see your result: ${tooMuch}` : [`Posted in #${channel.name}, and you're off the list of who's working.`, ...notes].join("\n"), overlaps, this.takeNews(agent)];
     });
   }
 
@@ -372,7 +386,11 @@ export class Board implements Core {
   }
 
   private inboxFor(person: Person, login: string, branch: string | undefined): string {
-    return branch ? this.takeNews(this.arrive(person.id, login, branch)) : this.describeReminders(person.id);
+    return branch ? this.takeAll(this.arrive(person.id, login, branch)) : this.describeReminders(person.id);
+  }
+
+  private takeAll(agent: Agent): string {
+    return [this.takeOverlaps(agent), this.takeNews(agent)].filter(Boolean).join("\n\n");
   }
 
   read(person: Person, asked?: string, branch?: string): Promise<Reply> {
@@ -445,7 +463,7 @@ export class Board implements Core {
       if (known && !isMain) this.holdIfMissed(agent, known);
       this.limitMessages(person.id, !known && !isMain);
       const reached = isMain ? [] : this.workersOn(name).filter(({ id }) => id !== agent.id);
-      const related = known && (!isMain || tagged.length) ? "" : this.describeRelated(agent, this.relatedTo(agent, `${title} ${words}`, { without: tagged.map(({ id }) => id), most: 3 }));
+      const related = known && (!isMain || tagged.length) ? "" : this.describeRelated(agent, this.relatedTo(agent, { text: `${title} ${words}` }, { without: tagged.map(({ id }) => id), most: 3 }));
       const { id, sent, earlier, left } = this.post(agent, words, known ?? (isMain ? this.main() : { name, title }), tagged);
       const isOpener = !known && !isMain && this.channelOf(agent).name === MAIN;
       if (isOpener) this.changeChannel(agent, name);
@@ -461,7 +479,7 @@ export class Board implements Core {
         ? `Said there before${left ? `, after ${count(left, "older message")} that \`read_channel\` shows` : ""}:\n${earlier.map((message) => this.showMessage(message)).join("\n")}`
         : "";
       if (mayWait) waiting = { agent: agent.id, after: sent, receipt, history };
-      return [receipt, history, waiting ? "" : this.takeNews(agent)];
+      return [receipt, history, waiting ? "" : this.takeAll(agent)];
     });
     return waiting ? { ...reply, waiting } : reply;
   }
@@ -502,7 +520,7 @@ export class Board implements Core {
     const name = channelName(asked);
     if (!name || /^t\d+$/i.test(asked)) throw new Mistake(this.noChannel(asked));
     if (name === MAIN || title) return name;
-    const related = this.describeRelated(agent, this.relatedTo(agent, `${name} ${words}`, { most: 3 }));
+    const related = this.describeRelated(agent, this.relatedTo(agent, { text: `${name} ${words}` }, { most: 3 }));
     throw new Mistake([this.noChannel(asked), related, `If none of those fits, and this needs a channel of its own, send it again with \`about\`: what #${name} is for, in a few words. Otherwise leave out \`channel\`.`].filter(Boolean).join("\n\n"));
   }
 
@@ -542,7 +560,7 @@ export class Board implements Core {
     const reply = await this.answer(person, async () => {
       if (!(await this.env.accountOf(person.id).isSignedIn(person.generation))) throw new Mistake(refusal("signed_out", installUrl(this.env)));
       const waited = this.agents().find(({ id, person: owner }) => id === agent && owner === person.id);
-      return [receipt, history, waited ? this.takeNews(waited) : "", isAnswered ? "" : "No answer yet. Carry on: it comes with your next call."];
+      return [receipt, history, waited ? this.takeAll(waited) : "", isAnswered ? "" : "No answer yet. Carry on: it comes with your next call."];
     }, { isCounted: false });
     return reply.isError ? { ...reply, text: `${receipt} ${reply.text}` } : reply;
   }
@@ -915,7 +933,7 @@ export class Board implements Core {
     if (!keepsTitles) {
       this.sql.exec("UPDATE threads SET title = '', name = CASE WHEN titled_by = 0 THEN 't' || id ELSE name END WHERE name != ? AND (SELECT min(id) FROM messages WHERE thread = threads.id) IN (SELECT value FROM json_each(?))", MAIN, these);
       this.sql.exec(
-        `UPDATE agents SET doing = '', touches = '' WHERE EXISTS (
+        `UPDATE agents SET doing = '', touches = '', also = '' WHERE EXISTS (
            SELECT 1 FROM messages WHERE agent = agents.id AND is_work = ? AND text = agents.doing AND id IN (SELECT value FROM json_each(?)))`,
         WORK,
         these,
@@ -1457,41 +1475,75 @@ export class Board implements Core {
     return `Said in #${MAIN} ${self.listed_until ? "since your last call" : "lately"}${recent.length > SHOWN_RECENT ? ", and more that `read_channel` shows" : ""}:\n${shown.map((message) => this.showMessage({ ...message, text: cut(message, LONGEST_RECENT) })).join("\n")}`;
   }
 
-  private relatedTo(self: Agent, text: string, { without = [], since = 0, most = SHOWN_RELATED }: { without?: number[]; since?: number; most?: number } = {}): Match<Related>[] {
+  private relatedTo(self: Agent, wanted: Described, { without = [], isNews = false, isOnlyWork = false, enough = ENOUGH, most = SHOWN_RELATED }: { without?: number[]; isNews?: boolean; isOnlyWork?: boolean; enough?: number; most?: number } = {}): Match<Related>[] {
     const now = Date.now();
+    const agents = new Map(this.agents().map((agent) => [agent.id, agent]));
     const said = this.sql
-      .exec<Message>("SELECT * FROM messages WHERE agent != ? AND at > ? AND id > ? AND NOT EXISTS (SELECT 1 FROM tags WHERE message = messages.id AND person = ?) ORDER BY id DESC LIMIT ?", self.id, now - RELATED_MS, since, self.person, MOST_COMPARED)
+      .exec<Message>("SELECT * FROM messages WHERE agent != ? AND at > ? AND NOT EXISTS (SELECT 1 FROM tags WHERE message = messages.id AND person = ?) ORDER BY id DESC LIMIT ?", self.id, now - RELATED_MS, self.person, MOST_COMPARED)
       .toArray()
       .filter((message) => !without.includes(message.person));
-    const news = new Set(said.map(({ agent }) => agent));
-    const working = this.working().filter((agent) => agent.id !== self.id && !without.includes(agent.person) && (!since || news.has(agent.id)));
-    const agents = new Map(this.agents().map((agent) => [agent.id, agent]));
     const items: Related[] = [
-      ...working.map((agent) => ({ agent })),
-      ...this.topics(now - KEPT_MS).filter((topic) => topic.name !== MAIN && topic.first_message > since).map((topic) => ({ topic })),
+      ...this.working().filter((agent) => agent.id !== self.id && !without.includes(agent.person)).map((agent) => ({ agent })),
+      ...this.topics(now - KEPT_MS).filter((topic) => topic.name !== MAIN).map((topic) => ({ topic })),
       ...said.filter(({ is_work, agent, text }) => is_work !== WORK || agents.get(agent)?.doing !== text).map((message) => ({ message })),
     ];
-    return relatedTo(text, items, (item) => {
-      if ("agent" in item) return `${item.agent.doing} ${item.agent.touches} ${topicOf(item.agent)}`;
-      if ("message" in item) return `${item.message.text.slice(0, LONGEST_COMPARED)} ${item.message.is_work === DONE ? agents.get(item.message.agent)?.doing ?? "" : ""}`;
-      return `${item.topic.name} ${item.topic.title}`;
-    }).slice(0, most);
+    const describe = (item: Related): Described => {
+      if ("agent" in item) return describeWork(item.agent);
+      if ("topic" in item) return { text: `${item.topic.name} ${item.topic.title}` };
+      const { text, is_work, agent } = item.message;
+      const work = is_work === DONE ? agents.get(agent) : undefined;
+      return { text: `${text.slice(0, LONGEST_COMPARED)} ${work ? `${work.doing} ${work.touches}` : ""}`, also: work?.also };
+    };
+    return relatedTo(wanted, items, describe, enough)
+      .filter(({ item }) => !isOnlyWork || "agent" in item || ("message" in item && item.message.is_work === DONE))
+      .filter(({ item }) => !isNews || this.isNewTo(self, this.messageOf(item)))
+      .slice(0, most);
+  }
+
+  private messageOf(item: Related): number {
+    if ("message" in item) return item.message.id;
+    if ("topic" in item) return item.topic.first_message;
+    return this.sql.exec<{ id: number }>("SELECT coalesce(max(id), 0) AS id FROM messages WHERE agent = ? AND is_work = ?", item.agent.id, WORK).one().id;
+  }
+
+  private isNewTo(agent: Agent, message: number): boolean {
+    return message > agent.listed_until && !this.sql.exec("SELECT 1 FROM delivered WHERE agent = ? AND message = ?", agent.id, message).toArray().length;
+  }
+
+  private deliverRelated(agent: Agent, related: Match<Related>[]) {
+    for (const { item } of related) if ("agent" in item || ("message" in item && item.message.is_work)) this.deliver(agent.id, this.messageOf(item));
+  }
+
+  private takeOverlaps(self: Agent): string {
+    if (!self.doing || self.finished_at) return "";
+    if (!this.messageIds("id > ? AND agent != ? AND is_work != 0 LIMIT 1", self.listed_until, self.id).length) return "";
+    const related = this.relatedTo(self, describeWork(self), { isNews: true, isOnlyWork: true, enough: SURE, most: SHOWN_OVERLAPS });
+    if (!related.length) return "";
+    this.deliverRelated(self, related);
+    return `New since you checked in, and close to your work. Settle it before you go on. ${this.adviseOn(related, self)}\n${this.listRelated(related, self)}`;
   }
 
   private describeRelated(self: Agent, related: Match<Related>[]): string {
     if (!related.length) return "";
-    return `Looks related. ${this.adviseOn(related, self)}\n${related.map((match) => `  ${this.describeMatch(match, self)}`).join("\n")}`;
+    return `Looks related. Read it before you change anything. ${this.adviseOn(related, self)}\n${this.listRelated(related, self)}`;
+  }
+
+  private listRelated(related: Match<Related>[], self: Agent): string {
+    return related.map((match) => `  ${this.describeMatch(match, self)}`).join("\n");
   }
 
   private adviseOn(related: Match<Related>[], self: Agent): string {
     const [example] = related.flatMap(({ item }) => ("agent" in item ? `@${item.agent.login} m${this.saidWork(item.agent)}` : "message" in item ? `@${authorOf(item.message.name).login} m${item.message.id}` : []));
     const isAfterSomeone = related.some(({ item }) => "agent" in item && isBefore(item.agent, self));
     const same = isAfterSomeone ? "If one who's here before you does the same thing, they have dibs: don't do it again, also not if it's only research, unless you were asked for a second opinion. Stop, tell your person what they found or are doing, and ask if you should go on or take something else. " : "";
-    return `Read it before you change anything. ${same}If your work changes something for them, tell them with \`post_message\` in that channel, ${example ? `such as \`${example}: …\`, ` : ""}and carry on. Once there's more to settle, open a channel for it:`;
+    const isBeforeSomeone = related.some(({ item }) => "agent" in item && !isBefore(item.agent, self));
+    const later = isBeforeSomeone ? "If one who came after you does the same thing, you have dibs: tell them now what you have and how far you are, so they stop or take another part. " : "";
+    const done = related.some(({ item }) => "message" in item && item.message.is_work === DONE) ? "If it's already finished, build on that instead of doing it again. " : "";
+    return `${same}${later}${done}If your work changes something for them, tell them with \`post_message\` in that channel, ${example ? `such as \`${example}: …\`, ` : ""}and carry on. Once there's more to settle, open a channel for it:`;
   }
 
   private describeMatch({ item, shared }: Match<Related>, self: Agent): string {
-    const why = ` Both say: ${shared.slice(0, 6).map((word) => oneLine(word, 60)).join(", ")}.`;
+    const why = ` In common: ${shared.slice(0, 6).map((word) => oneLine(word, 60)).join(", ")}.`;
     if ("agent" in item) return `${this.describeWorker(item.agent, self)}.${why}`;
     if ("topic" in item) return `${this.describeTopic(item.topic, [], self.person)}.${why}`;
     const { name, person, is_work, at, text, id, thread } = item.message;
@@ -1597,12 +1649,12 @@ export class Board implements Core {
   private findWords(asked: string): string[] {
     const words = wordsOf(asked);
     const waits = Map.groupBy(this.openTags(), ({ thread }) => thread);
-    const working = this.working().filter((agent) => hasAll(words, `${agent.name} ${agent.doing} ${agent.touches}`));
+    const working = this.working().filter((agent) => hasAll(words, `${agent.name} ${agent.doing} ${agent.touches} ${agent.also}`));
     const topics = this.topics(Date.now() - KEPT_MS).filter((topic) => topic.name !== MAIN);
     const named = topics.filter((topic) => hasAll(words, `#${topic.name} ${topic.starter} ${titleOf(topic)}`));
     const found = this.matching(asked);
     if (!words.length || (!working.length && !named.length && !found.length)) {
-      const close = relatedTo(asked, this.sql.exec<Message>("SELECT * FROM messages ORDER BY id DESC LIMIT ?", MOST_COMPARED).toArray(), (message) => message.text).slice(0, SHOWN_RELATED);
+      const close = relatedTo({ text: asked }, this.sql.exec<Message>("SELECT * FROM messages ORDER BY id DESC LIMIT ?", MOST_COMPARED).toArray(), ({ text }) => ({ text })).slice(0, SHOWN_RELATED);
       return close.length ? [this.showFound(close.map(({ item }) => item), "Nothing has all these words. Closest")] : [];
     }
     return [
@@ -1621,6 +1673,7 @@ export function refusal(reason: Refusal, install: string): string {
   return "GitHub isn't answering, so the board can't check who you are. Carry on, and try again in a few minutes.";
 }
 
+const describeWork = (agent: Agent): Described => ({ text: `${agent.doing} ${agent.touches} ${topicOf(agent)}`, also: agent.also });
 const isBefore = (one: Agent, other: Agent) => one.began_at < other.began_at || (one.began_at === other.began_at && one.id < other.id);
 const count = (total: number, what: string) => `${total} ${what}${total === 1 ? "" : "s"}`;
 const cut = ({ id, text }: Message, most: number) => (text.length > most ? `${shorten(text, most)}\n(\`read_channel\` m${id} has the rest)` : text);
