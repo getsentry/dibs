@@ -53,6 +53,7 @@ it("signs in anyone, and refuses a project they can't push to like one that isn'
   const refused = await call("read_channel");
   expect(refused.isError).toBe(true);
   expect(refused.text).toContain("isn't on dibs, or the GitHub account you're signed in with can't push to it");
+  expect(refused.text).toMatch(/run `git remote get-url origin`: [^.]+ call again/);
   expect((await call("read_channel", { repository: "acme/nowhere" })).text).toBe(refused.text);
 });
 

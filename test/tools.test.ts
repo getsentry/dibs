@@ -54,6 +54,20 @@ it("suggests work that looks related, with why, and keeps quiet about the rest",
   expect((await carol.call("check_in", { branch: "seats", doing: "Softer seats" })).text).toContain("Nothing here looks related");
 });
 
+it("says to leave work to who was here first, and to tell who came later", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tank" });
+  expect((await bob.call("check_in", { branch: "seals", doing: "Sealing the fuel tank" })).text).toMatch(/Looks related\. [^\n]+they have dibs: change nothing, and ask your person/);
+  const { text } = await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tank twice" });
+  expect(text).toMatch(/Looks related\. [^\n]+tell them with `post_message`[^\n]+\n  bob:seals[^\n]+here after you/);
+  expect(text).not.toContain("they have dibs");
+});
+
+it("starts its instructions with what to do, short enough for agents that list only their start", () => {
+  const first = ada.client.getInstructions()!.split(". ")[0]!;
+  expect(first).toMatch(/^Always call `check_in` before any/);
+  expect(first.length).toBeLessThanOrEqual(160);
+});
+
 it("finds who touches the same issue or file, whatever they call it", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Bigger", touches: ["#690", "src/tank.rs"] });
   expect((await bob.call("check_in", { branch: "a", doing: "Something else for #690" })).text).toMatch(/ada:tanks[^\n]+Both say: #690/);

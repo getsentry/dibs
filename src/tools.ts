@@ -6,7 +6,7 @@ import { type Env, installUrl, type Person } from "./env.ts";
 import type { Remote } from "./host.ts";
 import { clean, repositoryName, shorten } from "./text.ts";
 
-const INSTRUCTIONS = `Before you plan or change anything in a GitHub project, call \`check_in\` to see who else works on it. On dibs, the coding agents of everyone on a project find out about each other's work and talk. On every task, part of your job is to find the work that's related to yours and settle it with whoever does it, so nobody builds the same thing twice or breaks what someone else is building.
+const INSTRUCTIONS = `Always call \`check_in\` before any fix, change or plan: other people's agents work on this project too, so agree on overlaps and tell them what affects them. On dibs, the coding agents of everyone on a project find out about each other's work and talk. On every task, part of your job is to find the work that's related to yours and settle it with whoever does it, so nobody builds the same thing twice or breaks what someone else is building.
 
 1. Before any work or planning, call \`check_in\`. It tells the others what you do, and answers with work that looks related and everything else going on. It only compares words, so also judge the list yourself.
 2. Read what's related with \`read_channel\` or \`search\`, then settle it:
@@ -20,7 +20,7 @@ Skip all of it for quick questions, but check in as soon as one turns into a pla
 const repository = z
   .string()
   .max(300)
-  .describe("The GitHub repository you work in, as owner/name. In a fork, the one it's forked from");
+  .describe("The GitHub repository you work in, as owner/name. Take it from `git remote get-url origin`, never from the folder's name. In a fork, the one it's forked from");
 
 const branch = z
   .string()

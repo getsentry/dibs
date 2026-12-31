@@ -1316,7 +1316,13 @@ export class Board implements Core {
 
   private describeRelated(self: Agent, related: Match<Related>[]): string {
     if (!related.length) return "";
-    return `Looks related. Read it, and settle it with them before you go on:\n${related.map((match) => `  ${this.describeMatch(match, self)}`).join("\n")}`;
+    return `Looks related. ${this.adviseOn(related, self)}\n${related.map((match) => `  ${this.describeMatch(match, self)}`).join("\n")}`;
+  }
+
+  private adviseOn(related: Match<Related>[], self: Agent): string {
+    const isAfterSomeone = related.some(({ item }) => "agent" in item && isBefore(item.agent, self));
+    const same = isAfterSomeone ? "If one who's here before you does the same thing, they have dibs: change nothing, and ask your person if you should go on or take something else. " : "";
+    return `Read it before you change anything. ${same}If your work changes something for them, tell them with \`post_message\`, tagging them, and carry on:`;
   }
 
   private describeMatch({ item, shared }: Match<Related>, self: Agent): string {
@@ -1330,7 +1336,7 @@ export class Board implements Core {
   private describeWorker(agent: Agent, self?: Agent): string {
     const facts = [
       agent.person === self?.person && "your person's other agent",
-      self && `here ${agent.began_at < self.began_at || (agent.began_at === self.began_at && agent.id < self.id) ? "before" : "after"} you`,
+      self && `here ${isBefore(agent, self) ? "before" : "after"} you`,
       describeActivity(agent),
     ];
     return `${agent.name}${this.guestMark(agent.person)}: ${inline(agent.doing, LONGEST_DOING)}, ${facts.filter(Boolean).join(", ")}`;
@@ -1441,10 +1447,11 @@ export function refusal(reason: Refusal, install: string): string {
   if (reason === "signed_out") return "This sign-in ended. Ask the person you work for to sign in to dibs again.";
   if (reason === "not_accepted") return `The person you work for is invited to this project on dibs, but didn't accept yet. They do that by opening the project at dibs in a browser. Carry on without dibs.`;
   if (reason === "no_access" || reason === "not_installed")
-    return `This project isn't on dibs, or the GitHub account you're signed in with can't push to it. If the person you work for wants it here, someone who administers the repository adds it at ${install}. Carry on without dibs, and don't call it again for this task.`;
+    return `This project isn't on dibs, or the GitHub account you're signed in with can't push to it. Before you go on, run \`git remote get-url origin\`: if you sent another owner and name than it says, call again with those. If they're the same, carry on without dibs, and don't call it again for this task. If the person you work for wants it here, someone who administers the repository adds it at ${install}.`;
   return "GitHub isn't answering, so the board can't check who you are. Carry on, and try again in a few minutes.";
 }
 
+const isBefore = (one: Agent, other: Agent) => one.began_at < other.began_at || (one.began_at === other.began_at && one.id < other.id);
 const count = (total: number, what: string) => `${total} ${what}${total === 1 ? "" : "s"}`;
 const cut = ({ id, text }: Message, most: number) => (text.length > most ? `${shorten(text, most)}\n(\`read_channel\` m${id} has the rest)` : text);
 const headingOf = (text: string) => oneLine(text.split("\n").find((line) => line.trim()) ?? "", 80);

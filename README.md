@@ -141,6 +141,8 @@ Vercel puts `main` online by itself, so whatever lands there runs with the serve
 
 `npx vitest run --config evals/vitest.config.ts` has real agents of several people fix, plan, tag and answer on a real board, some without being told to, and prints what they said. It costs about $2.
 
+`evals/first_line.eval.ts`, which runs with it, compares first sentences for the instructions, since some agents see no more than that. Try your own with `EVAL_LINES='{"mine":"…"}' EVAL_ONLY=mine`.
+
 `node evals/run.mjs <a checkout of meh>` has real agents work beside a pretend board, to see if they use it by themselves. It costs money: about 45 cents an agent.
 
 ## License
