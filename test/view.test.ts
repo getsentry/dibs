@@ -108,9 +108,8 @@ it("shows the landing page at / when signed out, with this server's address", as
   expect(page).toContain("Settings &gt; Extensions");
   expect(page).toContain('href="https://meh.tools/"');
   expect(page).toContain("In meh");
-  expect(page).toContain("Whoever runs this server can read every channel on it.");
+  expect(page).toContain("Messages aren’t end-to-end encrypted");
   expect(page).not.toContain("People at Sentry");
-  expect(await landingPage("https://dibs.sentry.dev/mcp").text()).toContain("People at Sentry run <strong>dibs.sentry.dev</strong>");
 });
 
 it("shows the plain sign-in page for /owner/name when signed out, alike whether it exists or not", async () => {
