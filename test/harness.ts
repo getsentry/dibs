@@ -99,7 +99,7 @@ async function startCloudflare(github: FakeGitHub, port: number, settings: Recor
 
 function createBoard(file: string, id: number) {
   const database = new Database(file);
-  new Board({ id, sql: database } as unknown as Storage, {} as Env);
+  new Board({ id, sql: database, transaction: (act: () => unknown) => act() } as unknown as Storage, {} as Env);
   database.close();
 }
 
@@ -178,7 +178,7 @@ async function startPostgres(github: FakeGitHub, port: number, settings: Record<
         const [saved] = await query("SELECT version, data FROM dibs_encrypted_objects WHERE kind = $1 AND id = $2", [kind.toLowerCase(), id]);
         const database = new MemoryDatabase();
         database.load(saved && encryption.decrypt(saved.data, "object", kind.toLowerCase(), id));
-        if (kind === "Board") new Board({ id, sql: database } as unknown as Storage, {} as Env);
+        if (kind === "Board") new Board({ id, sql: database, transaction: (act: () => unknown) => act() } as unknown as Storage, {} as Env);
         database.markSaved();
         const rows = database.exec(statement, ...(values as any[])).toArray();
         if (!database.hasChanged) return rows;

@@ -6,7 +6,12 @@ const SMALL = new Set("a an the and or of for in on at to by with from into onto
 
 export const MAIN = "main";
 
-export const branchId = (branch: string) => /(?:^|\/)(?=[0-9a-f]*\d)([0-9a-f]{7,40})(?:-|$)/.exec(branch)?.[1];
+const idIn = (branch: string) => /(?:^|\/)(?=[0-9a-f]*\d)([0-9a-f]{7,40})(?:-|$)/.exec(branch)?.[1];
+
+export function branchId(branch: string): string | undefined {
+  const id = idIn(branch);
+  return id && /[a-f]/.test(id) ? id : undefined;
+}
 
 function slug(text: string, longest: number): string {
   const words = text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, " ").trim().split(" ");
@@ -18,14 +23,18 @@ function slug(text: string, longest: number): string {
   return made;
 }
 
-const usable = (name: string) => (name && !NOT_A_NAME.test(name) && !branchId(name) ? name : "");
+const usable = (name: string) => (name && !NOT_A_NAME.test(name) && !idIn(name) ? name : "");
+
+export const isReadable = (branch: string) => usable(slug(branch, LONGEST_NAME)) === branch;
 
 export function agentName(asked: string | undefined, branch: string, doing: string): string {
   const last = branch.split("/").at(-1)!;
-  const id = branchId(last);
+  const id = idIn(last);
   const words = doing.split(/\s+/).filter((word) => /^[A-Za-z]/.test(word) && !SMALL.has(word.toLowerCase()) && !/ing$/i.test(word)).slice(0, 2);
   return usable(slug(asked ?? "", LONGEST_NAME)) || usable(slug(id ? last.slice(last.indexOf(id) + id.length) : last, LONGEST_NAME)) || usable(slug(words.join(" "), LONGEST_NAME)) || "agent";
 }
+
+export const roomForNumber = (channel: string) => channel.slice(0, LONGEST_CHANNEL - 4).replace(/-$/, "");
 
 export function channelName(text: string): string | undefined {
   const name = slug(text.replace(/^\s*#/, ""), LONGEST_CHANNEL);

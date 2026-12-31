@@ -125,7 +125,7 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
         "check_out",
         {
           title: "Check out",
-          description: "Last call of a task that you told others about: when you're done, or when you stop without finishing. Tells everyone what came of it, so they can build on it or take over, and takes you off the list of who's working.",
+          description: "Last call of a task that you told others about: when you're done, or when you stop without finishing. Posts in #main what came of it, so others can build on it or take over, and takes you off the list of who's working. Tag who has to act on it.",
           inputSchema: z.object({
             repository,
             branch,

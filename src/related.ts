@@ -6,6 +6,8 @@ const COMMON = new Set(
    that the their them then there these they thing this those through too try under until update updating use used using very want was way well were what when where which while who why will with without work working would write writing yet you your`.split(/\s+/),
 );
 const EXACT = /#\d+|(?:[\w.-]+\/)+[\w.-]*\w|\b[\w-]+\.[a-z]{1,5}\b|\b[A-Za-z]*[a-z][A-Z]\w*|\b\w+_\w+/g;
+const LONGEST_COMPARED = 5_000;
+const LONGEST_TERM = 200;
 const ENOUGH = 2;
 const EXACT_WEIGHT = 2;
 const RARE = 3;
@@ -24,8 +26,9 @@ function stem(word: string): string {
 
 function termsOf(text: string): Map<string, string> {
   const terms = new Map<string, string>();
-  for (const [exact] of text.matchAll(EXACT)) if (!/^(?:and|or)\//i.test(exact)) terms.set(`=${exact.toLowerCase()}`, exact);
-  for (const [word] of text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().matchAll(/[a-z][a-z0-9]{2,}/g)) if (!COMMON.has(word) && !terms.has(stem(word))) terms.set(stem(word), word);
+  const words = text.slice(0, LONGEST_COMPARED).split(/\s+/).filter((word) => word.length <= LONGEST_TERM).join(" ");
+  for (const [exact] of words.matchAll(EXACT)) if (!/^(?:and|or)\//i.test(exact)) terms.set(`=${exact.toLowerCase()}`, exact);
+  for (const [word] of words.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().matchAll(/[a-z][a-z0-9]{2,}/g)) if (!COMMON.has(word) && !terms.has(stem(word))) terms.set(stem(word), word);
   return terms;
 }
 

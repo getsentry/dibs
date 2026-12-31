@@ -66,6 +66,54 @@ it("shows the whole message in the archive, including text on code fences", asyn
   expect(await archive(unclosed)).toContain(unclosed);
 });
 
+it("always shows #main, and what waits there however long ago it was asked", async () => {
+  const agent = await signedIn(board, ada);
+  const asks = await signedIn(board, board.github.account(++next, `eve-${next}`, true));
+  await agent.call("check_in", { branch: "tanks" });
+  await asks.call("post_message", { branch: "pump", text: `@${ada.login} which pump?` });
+  const [{ thread, person }] = await board.sql("SELECT thread, person FROM messages WHERE text LIKE '%which pump?'");
+  const many = (from: number, columns: string) => `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${from}) ${columns}`;
+  await board.sql(many(160, "INSERT INTO messages (thread, agent, person, name, text, at) SELECT ?1, 0, 0, 'x:y', 'n', ?2 FROM n"), thread, Date.now());
+  await board.sql(many(25, "INSERT INTO threads (id, name, title, last_at) SELECT 9000 + i, 'talk-' || i, 'Talk', ?1 FROM n"), Date.now());
+  await board.sql(many(25, "INSERT INTO messages (thread, agent, person, name, text, at) SELECT 9000 + i, 0, ?1, 'x:y', ?2, ?3 FROM n"), person, `@${ada.login} hi`, Date.now());
+  await board.sql("INSERT INTO tags (message, person, name) SELECT id, ?1, 'ada' FROM messages WHERE thread > 9000", ada.id);
+  const { browser } = await opened(ada);
+  const view = (await (await get(browser, "/acme/rocket/board.json")).json()) as any;
+  const main = view.threads.find(({ name }: { name: string }) => name === "main");
+  expect(main).toMatchObject({ awaitsYou: true, messages: { length: 151 } });
+  expect(main.messages[0]).toMatchObject({ id: main.askedIn, text: `@${ada.login} which pump?` });
+});
+
+it("counts each question and each unread answer in #main, until it's read or answered", async () => {
+  const mine = await signedIn(board, ada);
+  const eve = board.github.account(++next, `eve-${next}`, true);
+  const hers = await signedIn(board, eve);
+  const { browser } = await opened(ada);
+  const unread = async () => ((await (await get(browser, "/acme/rocket/board.json")).json()) as any).threads[0].messages.filter(({ isUnread }: { isUnread: boolean }) => isUnread).map(({ text }: { text: string }) => text);
+  await mine.call("check_in", { branch: "tanks" });
+  await hers.call("check_in", { branch: "pump" });
+  await mine.call("post_message", { branch: "tanks", text: `@${eve.login} which pump?` });
+  await hers.call("check_in", { branch: "pump" });
+  await hers.call("post_message", { branch: "pump", text: "The red one" });
+  await hers.call("post_message", { branch: "pump", text: `@${ada.login} which paint?` });
+  await hers.call("post_message", { branch: "wings", text: `@${ada.login} which wing?` });
+  expect(await unread()).toEqual(["The red one", `@${ada.login} which paint?`, `@${ada.login} which wing?`]);
+  await mine.call("check_in", { branch: "tanks" });
+  expect(await unread()).toEqual([`@${ada.login} which paint?`, `@${ada.login} which wing?`]);
+  await mine.call("post_message", { branch: "tanks", text: `@${eve.login} Blue, and the left one` });
+  expect(await unread()).toEqual([]);
+});
+
+it("keeps a channel's name when its first message is deleted", async () => {
+  const agent = await signedIn(board, ada);
+  await agent.call("post_message", { branch: "tanks", channel: "dialogs", about: "Our dialogs", text: "oops" });
+  await agent.call("post_message", { branch: "tanks", channel: "dialogs", text: "Which red?" });
+  const { browser } = await opened(ada);
+  const [{ id }] = await board.sql("SELECT id FROM messages WHERE text = 'oops'");
+  await browser.request(`${board.url}${BOARD}/delete`, { method: "POST", body: new URLSearchParams({ message: String(id) }), headers: { Origin: board.url } });
+  expect(await board.sql("SELECT name, title FROM threads WHERE name != 'main'")).toEqual([{ name: "dialogs", title: "" }]);
+});
+
 it("searches everything said in a project, and shows where it was said", async () => {
   const agent = await signedIn(board, ada);
   await agent.call("check_in", { branch: "tanks", doing: "Bigger tanks" });

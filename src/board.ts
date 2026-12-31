@@ -4,7 +4,7 @@ import type { Core, Storage } from "./host.ts";
 import { GitHubUnavailable, NotInstalled, type Repository, RepositoryApp } from "./github.ts";
 import { type Counts, isOverLimit } from "./limits.ts";
 import { findLogo, type Logo, readLogo } from "./logo.ts";
-import { agentName, branchId, channelName, MAIN } from "./names.ts";
+import { agentName, branchId, channelName, isReadable, MAIN, roomForNumber } from "./names.ts";
 import { type Match, relatedTo } from "./related.ts";
 import { tagsIn } from "./tags.ts";
 import type { BoardView, ProjectOverview } from "./view.ts";
@@ -28,6 +28,7 @@ const MOST_VIEWED_THREADS = 60;
 const MOST_VIEWED_MESSAGES_A_THREAD = 20;
 const MOST_VIEWED_IN_MAIN = 150;
 const MOST_VIEWED_THREADS_A_PERSON = 20;
+const MOST_OPEN_IN_MAIN = 50;
 const MOST_OVERVIEWED_MESSAGES = 5;
 const MOST_OVERVIEWED_IN_MAIN = 12;
 const LONGEST_OVERVIEWED = 600;
@@ -174,9 +175,12 @@ export class Board implements Core {
     if (this.addColumn("agents", "began_at", "INTEGER NOT NULL DEFAULT 0")) this.sql.exec("UPDATE agents SET began_at = called_at");
     this.addColumn("agents", "touches", "TEXT NOT NULL DEFAULT ''");
     this.addColumn("agents", "finished_at", "INTEGER NOT NULL DEFAULT 0");
-    if (this.addColumn("threads", "name", "TEXT NOT NULL DEFAULT ''")) for (const agent of this.agents()) this.rename(agent, agentName(undefined, agent.branch, agent.doing));
+    this.storage.transaction(() => {
+      if (this.addColumn("threads", "name", "TEXT NOT NULL DEFAULT ''")) for (const agent of this.agents()) this.rename(agent, agentName(undefined, agent.branch, agent.doing));
+    });
     this.moveTopicsToChannels();
     this.sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS thread_names ON threads (name) WHERE name != ''");
+    this.sql.exec("DELETE FROM members WHERE thread IN (SELECT id FROM threads WHERE name = ?)", MAIN);
   }
 
   private addColumn(table: string, name: string, kind: string): boolean {
@@ -203,7 +207,9 @@ export class Board implements Core {
 
   private freeName(name: string): string {
     const taken = new Set([MAIN, ...this.sql.exec<{ name: string }>("SELECT name FROM threads").toArray().map((thread) => thread.name)]);
-    return numbered(name, (one) => taken.has(one));
+    if (!taken.has(name)) return name;
+    const base = roomForNumber(name);
+    return numbered(base, (one) => one === base || taken.has(one));
   }
 
   private main(): Thread {
@@ -215,9 +221,9 @@ export class Board implements Core {
     const taken = new Set(this.sql.exec<Agent>("SELECT * FROM agents WHERE person = ? AND id != ?", agent.person, agent.id).toArray().map(({ name }) => name));
     const name = numbered(`${agent.login}:${own}`, (one) => taken.has(one));
     if (name === agent.name) return;
-    this.sql.exec("UPDATE agents SET name = ? WHERE id = ?", name, agent.id);
-    this.sql.exec("UPDATE messages SET name = ? WHERE agent = ?", name, agent.id);
     agent.name = name;
+    this.sql.exec("UPDATE agents SET name = ? WHERE id = ?", name, agent.id);
+    this.sql.exec("UPDATE messages SET name = substr(name, 1, instr(name, ':')) || ? WHERE agent = ?", ownName(agent), agent.id);
   }
 
   private tagFromBeforeTopics() {
@@ -260,10 +266,11 @@ export class Board implements Core {
     return this.answer(person, async (login) => {
       const text = this.checked(result, LONGEST_RESULT, "result");
       const agent = this.arrive(person.id, login, branch);
-      this.limitMessages(agent.person, false);
-      this.post(agent, text, this.main(), [], DONE);
+      const { tagged, notes } = await this.findTagged(agent, text);
+      const tooMuch = this.overLimit(agent.person);
+      if (!tooMuch) this.post(agent, text, this.main(), tagged, DONE);
       this.sql.exec("UPDATE agents SET finished_at = ? WHERE id = ?", Date.now(), agent.id);
-      return [`Told everyone in #${MAIN} that you're done.`, this.takeNews(agent)];
+      return [tooMuch ? `You're off the list of who's working, but others don't see your result: ${tooMuch}` : [`Posted in #${MAIN}, and you're off the list of who's working.`, ...notes].join("\n"), this.takeNews(agent)];
     });
   }
 
@@ -273,12 +280,8 @@ export class Board implements Core {
       !agent.finished_at &&
       this.sql.exec("SELECT 1 FROM messages WHERE agent = ? AND is_work = ? AND at >= ? LIMIT 1", agent.id, WORK, agent.began_at).toArray().length > 0;
     if (isTold) return "";
-    try {
-      this.limitMessages(agent.person, false);
-    } catch (error) {
-      if (error instanceof Mistake) return ` Others don't see what you do now: ${error.message}`;
-      throw error;
-    }
+    const tooMuch = this.overLimit(agent.person);
+    if (tooMuch) return ` Others don't see what you do now: ${tooMuch}`;
     this.post(agent, text, this.main(), [], WORK);
     if (agent.finished_at) this.sql.exec("UPDATE agents SET began_at = called_at WHERE id = ?", agent.id);
     this.sql.exec("UPDATE agents SET doing = ?, finished_at = 0 WHERE id = ?", text, agent.id);
@@ -318,8 +321,10 @@ export class Board implements Core {
     const shown = /^(?:#\S+|[tm]\d+)$/i.test(asked) ? this.showAsked(asked) : undefined;
     if (shown) return [shown];
     const { agents, person } = this.whoIs(asked);
-    if (agents?.length === 1) return this.showAgent(agents[0]!);
-    return person ? this.showPerson(person) : this.findWords(asked);
+    if (person) return this.showPerson(person);
+    const isName = /^@|:/.test(asked);
+    const found = agents?.length === 1 && isName ? [] : this.findWords(asked);
+    return agents?.length === 1 && !found.length ? this.showAgent(agents[0]!) : found;
   }
 
   async glance(person: Person, about?: string): Promise<{ name: string; text: string } | { refused: Refusal | "too_often" }> {
@@ -343,9 +348,14 @@ export class Board implements Core {
       const isMain = name === MAIN;
       const { tagged: named, notes } = await this.findTagged(agent, words);
       const askers = isMain ? this.askersOf(agent) : [];
-      const isAnswer = !named.length && askers.length === 1;
+      const isAnswer = !named.length && askers.length === 1 && Date.now() - askers[0]!.askedAt < ACTIVE_MS;
       if (isAnswer) notes.push(`Counts as your answer to @${nameOf(askers[0]!)}, who sees it.`);
-      const tagged = isAnswer ? askers : named.map((one) => askers.find(({ id, agent }) => id === one.id && (!one.agent || one.agent.id === agent?.id)) ?? one);
+      const tagged = isAnswer
+        ? askers
+        : named.flatMap((one) => {
+            const theirs = askers.filter(({ id, agent }) => id === one.id && (!one.agent || one.agent.id === agent?.id));
+            return theirs.length ? theirs : [one];
+          });
       if (known && !isMain) this.holdIfMissed(agent, known);
       this.limitMessages(person.id, !known && !isMain);
       const related = known && !isMain ? "" : this.describeRelated(agent, this.relatedTo(agent, `${title} ${words}`, { without: tagged.map(({ id }) => id), most: 3 }));
@@ -353,7 +363,7 @@ export class Board implements Core {
       const receipt = [
         `Sent in ${this.nameOf(id)}${known || isMain ? "" : `, a new channel: ${inline(title)}`}.`,
         ...notes,
-        askers.length > 1 && !named.length ? `${list(askers.map((asker) => `@${nameOf(asker)}`))} wait for your answer in #${MAIN}. If this was one, tag who it's for in your next message.` : "",
+        askers.length && !isAnswer && !named.length ? `${list(askers.map((asker) => `@${nameOf(asker)}`))} ${askers.length === 1 ? "waits" : "wait"} for your answer in #${MAIN}. If this was one, tag who it's for in your next message.` : "",
         related,
       ].filter(Boolean).join("\n");
       const history = earlier.length
@@ -365,19 +375,21 @@ export class Board implements Core {
     return waiting ? { ...reply, waiting } : reply;
   }
 
-  private askersOf(agent: Agent): Tagged[] {
+  private askersOf(agent: Agent): (Tagged & { askedAt: number })[] {
     const asked = this.sql
-      .exec<{ agent: number; person: number; name: string }>(
-        `SELECT DISTINCT messages.agent, messages.person, messages.name FROM tags JOIN messages ON messages.id = tags.message
+      .exec<{ agent: number; person: number; name: string; asked_at: number }>(
+        `SELECT messages.agent, messages.person, messages.name, max(messages.at) AS asked_at FROM tags JOIN messages ON messages.id = tags.message
          WHERE tags.answered = 0 AND tags.person = ?1 AND (tags.agent IS NULL OR tags.agent = ?2) AND messages.agent != ?2
-           AND messages.thread = ?3 AND EXISTS (SELECT 1 FROM delivered WHERE agent = ?2 AND message = messages.id)`,
+           AND messages.thread = ?3 AND EXISTS (SELECT 1 FROM delivered WHERE agent = ?2 AND message = messages.id) AND messages.at > ?4
+         GROUP BY messages.agent`,
         agent.person,
         agent.id,
         this.main().id,
+        Date.now() - DAY,
       )
       .toArray();
     const agents = new Map(this.agents().map((one) => [one.id, one]));
-    return asked.map(({ agent, person, name }) => ({ id: person, login: name.split(":")[0]!, agent: agents.get(agent), isAnswer: true }));
+    return asked.map(({ agent, person, name, asked_at }) => ({ askedAt: asked_at, id: person, login: name.split(":")[0]!, agent: agents.get(agent), isAnswer: true }));
   }
 
   private newChannel(agent: Agent, asked: string, title: string, words: string): string {
@@ -446,17 +458,15 @@ export class Board implements Core {
       inbox: talks.reduce((sum, talk) => sum + inboxOf(talk), 0),
       left: talks.length - picked.length,
       threads: picked.map((talk) => {
-        const { askedIn, seen } = talk;
-        const latest = this.viewedMessages(talk.id);
-        const asked = askedIn !== null && !latest.some(({ id }) => id === askedIn) ? this.messageWith(askedIn) : [];
-        const messages = [...asked, ...latest];
+        const { askedIn } = talk;
+        const messages = this.withAsked(talk);
         return {
           ...summedUp(talk),
           askedIn,
           inbox: inboxOf(talk),
           messages: messages
-            .filter((message, at) => at >= messages.length - (talk.name === MAIN ? MOST_OVERVIEWED_IN_MAIN : MOST_OVERVIEWED_MESSAGES) || message.id === askedIn || isUnread(message, person, seen))
-            .map((message) => ({ ...asViewed(message, person, access.role), text: shorten(message.text, LONGEST_OVERVIEWED), isUnread: isUnread(message, person, seen) })),
+            .filter((message, at) => at >= messages.length - (talk.name === MAIN ? MOST_OVERVIEWED_IN_MAIN : MOST_OVERVIEWED_MESSAGES) || message.id === askedIn || isUnread(message, person, talk))
+            .map((message) => ({ ...asViewed(message, person, access.role), text: shorten(message.text, LONGEST_OVERVIEWED), isUnread: isUnread(message, person, talk) })),
         };
       }),
     };
@@ -556,30 +566,51 @@ export class Board implements Core {
     );
   }
 
-  private talksFor(person: number): (Talk & { seen: number; unread: number; awaitsYou: boolean; askedIn: number | null; yourBranches: string[] })[] {
+  private openInMain(person: number): Set<number> {
+    return new Set(
+      this.messageIds(
+        `thread = ?1 AND EXISTS (SELECT 1 FROM tags WHERE message = messages.id AND person = ?2 AND (answered = 0 OR (answered = ${SETTLED}
+           AND NOT EXISTS (SELECT 1 FROM delivered JOIN agents ON agents.id = delivered.agent WHERE delivered.message = messages.id AND agents.person = ?2))))
+         ORDER BY id DESC LIMIT ${MOST_OPEN_IN_MAIN}`,
+        this.main().id,
+        person,
+      ),
+    );
+  }
+
+  private talksFor(person: number): (Talk & { seen: number; unread: number; open?: Set<number>; awaitsYou: boolean; askedIn: number | null; yourBranches: string[] })[] {
     const own = this.active().filter((agent) => agent.person === person);
     const reading = this.readingOf(person);
+    const open = this.openInMain(person);
     return this.readSnapshot().talks.map((talk) => {
       const asked = talk.waitsFor.filter((tag) => tag.person === person);
       const isAsked = (id: number) => (asked.some((tag) => tag.agent !== null) ? asked.some((tag) => tag.agent === id) : talk.members.has(id));
-      return { ...talk, ...(reading.get(talk.id) ?? { seen: Number.MAX_SAFE_INTEGER, unread: 0 }), awaitsYou: asked.length > 0, askedIn: asked.at(-1)?.message ?? null, yourBranches: own.filter(({ id }) => isAsked(id)).map(({ branch }) => branch) };
+      const read = talk.name === MAIN ? { open, seen: 0, unread: open.size } : (reading.get(talk.id) ?? { seen: Number.MAX_SAFE_INTEGER, unread: 0 });
+      return { ...talk, ...read, awaitsYou: asked.length > 0, askedIn: asked.at(-1)?.message ?? null, yourBranches: own.filter(({ id }) => isAsked(id)).map(({ branch }) => branch) };
     });
   }
 
   private pickTalks(talks: ReturnType<Board["talksFor"]>) {
     const mostUrgent = [...talks].sort((a, b) => Number(b.awaitsYou) - Number(a.awaitsYou) || Number(b.unread > 0) - Number(a.unread > 0));
     const picked = new Set(perPerson(mostUrgent, (talk) => talk.started_by, MOST_VIEWED_THREADS_A_PERSON).slice(0, MOST_VIEWED_THREADS));
-    return talks.filter((talk) => picked.has(talk));
+    return talks.filter((talk) => picked.has(talk) || talk.name === MAIN);
   }
 
   private threadsFor(person: number, role: Role): BoardView["threads"] {
     return this.pickTalks(this.talksFor(person)).map((talk) => ({
       ...summedUp(talk),
       agents: [...talk.members],
-      messages: this.viewedMessages(talk.id).map((message) => ({ ...asViewed(message, person, role), isUnread: isUnread(message, person, talk.seen) })),
+      messages: this.withAsked(talk).map((message) => ({ ...asViewed(message, person, role), isUnread: isUnread(message, person, talk) })),
       askedIn: talk.askedIn,
       yourBranches: talk.yourBranches,
     }));
+  }
+
+  private withAsked({ id, askedIn, open }: { id: number; askedIn: number | null; open?: Set<number> }): Message[] {
+    const latest = this.viewedMessages(id);
+    const shown = new Set(latest.map((message) => message.id));
+    const asked = [...(open ?? (askedIn === null ? [] : [askedIn]))].filter((message) => !shown.has(message)).sort((a, b) => a - b);
+    return [...asked.flatMap((message) => this.messageWith(message)), ...latest];
   }
 
   private messageWith(id: number): Message[] {
@@ -762,7 +793,7 @@ export class Board implements Core {
     this.sql.exec("DELETE FROM members WHERE agent NOT IN (SELECT id FROM agents)");
   }
 
-  private messageIds(which: string, ...values: (string | number)[]): number[] {
+  private messageIds(which: string, ...values: (string | number | null)[]): number[] {
     return this.sql.exec<{ id: number }>(`SELECT id FROM messages WHERE ${which}`, ...values).toArray().map(({ id }) => id);
   }
 
@@ -770,7 +801,7 @@ export class Board implements Core {
     if (!ids.length) return;
     const these = JSON.stringify(ids);
     if (!keepsTitles) {
-      this.sql.exec("UPDATE threads SET title = '', name = 't' || id WHERE name != ? AND (SELECT min(id) FROM messages WHERE thread = threads.id) IN (SELECT value FROM json_each(?))", MAIN, these);
+      this.sql.exec("UPDATE threads SET title = '', name = CASE WHEN titled_by = 0 THEN 't' || id ELSE name END WHERE name != ? AND (SELECT min(id) FROM messages WHERE thread = threads.id) IN (SELECT value FROM json_each(?))", MAIN, these);
       this.sql.exec(
         `UPDATE agents SET doing = '', touches = '' WHERE EXISTS (
            SELECT 1 FROM messages WHERE agent = agents.id AND is_work = ? AND text = agents.doing AND id IN (SELECT value FROM json_each(?)))`,
@@ -870,6 +901,15 @@ export class Board implements Core {
     if (isOverLimit(this.calls, person, MOST_CALLS_A_MINUTE)) throw new Mistake("Your agents called too often. Try again in a minute.");
   }
 
+  private overLimit(person: number): string | undefined {
+    try {
+      this.limitMessages(person, false);
+    } catch (error) {
+      if (error instanceof Mistake) return error.message;
+      throw error;
+    }
+  }
+
   private limitMessages(person: number, isNew: boolean) {
     const { sent } = this.sql
       .exec<{ sent: number }>(
@@ -938,7 +978,7 @@ export class Board implements Core {
     this.sql.exec("UPDATE agents SET called_at = ?1, began_at = CASE WHEN called_at > ?2 THEN began_at ELSE ?1 END WHERE id = ?3", now, now - HELD_MS, known.id);
     if (known.branch !== branch) this.sql.exec("UPDATE agents SET branch = ? WHERE id = ?", branch, known.id);
     const agent = this.sql.exec<Agent>("SELECT * FROM agents WHERE id = ?", known.id).one();
-    if (asked?.trim()) this.rename(agent, agentName(asked, branch, doing || agent.doing));
+    if (asked?.trim() || (ownName(agent) === known.branch && !isReadable(known.branch))) this.rename(agent, agentName(asked, branch, doing || agent.doing));
     return agent;
   }
 
@@ -976,7 +1016,7 @@ export class Board implements Core {
            SELECT messages.*, coalesce(mine.seen, 0) AS seen, coalesce(mine.follows, 0) AS follows, EXISTS (
              SELECT 1 FROM tags WHERE tags.message = messages.id AND tags.person = ?2 AND (
                (tags.agent = ?1 AND tags.answered != ${ANSWERED}) OR (tags.answered = 0 AND tags.agent IS NULL AND messages.id > ?3)
-               OR (tags.answered = 0 AND (tags.agent IS NULL OR NOT EXISTS (SELECT 1 FROM agents WHERE id = tags.agent AND called_at > ?4))
+               OR (tags.answered != ${ANSWERED} AND (tags.agent IS NULL OR NOT EXISTS (SELECT 1 FROM agents WHERE id = tags.agent AND called_at > ?4))
                  AND NOT EXISTS (SELECT 1 FROM members JOIN agents ON agents.id = members.agent
                    WHERE members.thread = messages.thread AND agents.person = ?2 AND members.seen >= messages.id AND members.agent != messages.agent)
                  AND NOT EXISTS (SELECT 1 FROM delivered JOIN agents ON agents.id = delivered.agent WHERE delivered.message = messages.id AND agents.person = ?2)))) AS isTagged,
@@ -1083,17 +1123,17 @@ export class Board implements Core {
     this.snapshot = undefined;
     const now = Date.now();
     return this.storage.transaction(() => {
-      const known = this.channel(where.name || `t${"id" in where ? where.id : 0}`);
-      if ("id" in where && known?.id !== where.id) throw new Mistake(this.noChannel(`#${where.name}`));
+      const known = this.channel("id" in where ? `t${where.id}` : where.name);
+      if ("id" in where && !known) throw new Mistake(this.noChannel(`#${where.name}`));
       const id = known?.id ?? this.sql.exec<{ id: number }>("INSERT INTO threads (name, title, titled_by, is_for_all, last_at) VALUES (?, ?, ?, 1, ?) RETURNING id", where.name, where.title, agent.person, now).one().id;
       const isMain = where.name === MAIN;
       const isMember = isMain || this.sql.exec("SELECT 1 FROM members WHERE thread = ? AND agent = ?", id, agent.id).toArray().length;
       const earlier = isMember ? [] : this.messagesOf(id, 5).map((message) => ({ ...message, text: cut(message, LONGEST_SHOWN) }));
       const left = isMember ? 0 : this.countMessages(id) - earlier.length;
       if (!work) {
-        const to = isMain ? tagged.map((one) => one.id) : undefined;
-        this.settleTags(agent, id, to);
-        this.answerTags(agent, id, to);
+        const answered = JSON.stringify(isMain ? this.askedInMain(agent, tagged) : this.messageIds("thread = ? AND agent != ?", id, agent.id));
+        this.settleTags(agent, answered);
+        this.answerTags(agent, answered);
       }
       const sent = this.sql
         .exec<{ id: number }>(
@@ -1121,27 +1161,39 @@ export class Board implements Core {
     });
   }
 
-  private answerTags(agent: Agent, thread: number, to?: number[]) {
-    this.sql.exec(
-      `UPDATE tags SET answered = ${ANSWERED} WHERE answered != ${ANSWERED} AND person = ?1 AND (agent IS NULL OR agent = ?2)
-         AND message IN (SELECT id FROM messages WHERE thread = ?3 AND agent != ?2 AND (?4 IS NULL OR person IN (SELECT value FROM json_each(?4))))`,
-      agent.person,
-      agent.id,
-      thread,
-      to ? JSON.stringify(to) : null,
+  private askedInMain(agent: Agent, tagged: Tagged[]): number[] {
+    return tagged.flatMap(({ id, agent: one }) =>
+      this.messageIds(
+        `thread = ?1 AND agent != ?2 AND person = ?3 AND (?4 IS NULL OR agent = ?4)
+           AND EXISTS (SELECT 1 FROM delivered JOIN agents ON agents.id = delivered.agent WHERE delivered.message = messages.id AND agents.person = ?5)`,
+        this.main().id,
+        agent.id,
+        id,
+        one?.id ?? null,
+        agent.person,
+      ),
     );
   }
 
-  private settleTags(agent: Agent, thread: number, to?: number[]) {
+  private answerTags(agent: Agent, messages: string) {
+    this.sql.exec(
+      `UPDATE tags SET answered = ${ANSWERED} WHERE answered != ${ANSWERED} AND person = ?1 AND (agent IS NULL OR agent = ?2)
+         AND message IN (SELECT value FROM json_each(?3))`,
+      agent.person,
+      agent.id,
+      messages,
+    );
+  }
+
+  private settleTags(agent: Agent, messages: string) {
     this.sql.exec(
       `UPDATE tags SET answered = ${SETTLED} WHERE answered = 0 AND person = ?1 AND agent IS NOT NULL AND agent != ?2
-         AND message IN (SELECT id FROM messages WHERE thread = ?3 AND agent != ?2 AND (?5 IS NULL OR person IN (SELECT value FROM json_each(?5))))
+         AND message IN (SELECT value FROM json_each(?3))
          AND NOT EXISTS (SELECT 1 FROM agents WHERE id = tags.agent AND called_at > ?4)`,
       agent.person,
       agent.id,
-      thread,
+      messages,
       Date.now() - ACTIVE_MS,
-      to ? JSON.stringify(to) : null,
     );
   }
 
@@ -1176,8 +1228,8 @@ export class Board implements Core {
   private channel(asked: string): Thread | undefined {
     const id = /^#?t(\d{1,12})$/i.exec(asked)?.[1];
     if (id) return this.sql.exec<Thread>("SELECT * FROM threads WHERE id = ?", Number(id)).toArray()[0];
-    const name = channelName(asked);
-    return name ? this.sql.exec<Thread>("SELECT * FROM threads WHERE name = ?", name).toArray()[0] : undefined;
+    const named = (name: string) => this.sql.exec<Thread>("SELECT * FROM threads WHERE name = ?", name).toArray()[0];
+    return named(asked.trim().replace(/^#/, "").toLowerCase()) ?? named(channelName(asked) || asked);
   }
 
   private nameOf(thread: number): string {
@@ -1245,9 +1297,9 @@ export class Board implements Core {
   private relatedTo(self: Agent, text: string, { without = [], since = 0, most = SHOWN_RELATED }: { without?: number[]; since?: number; most?: number } = {}): Match<Related>[] {
     const now = Date.now();
     const said = this.sql
-      .exec<Message>("SELECT * FROM messages WHERE thread = ? AND agent != ? AND at > ? AND id > ? ORDER BY id DESC LIMIT ?", this.main().id, self.id, now - RELATED_MS, since, MOST_COMPARED)
+      .exec<Message>("SELECT * FROM messages WHERE thread = ? AND agent != ? AND at > ? AND id > ? AND NOT EXISTS (SELECT 1 FROM tags WHERE message = messages.id AND person = ?) ORDER BY id DESC LIMIT ?", this.main().id, self.id, now - RELATED_MS, since, self.person, MOST_COMPARED)
       .toArray()
-      .filter((message) => !without.includes(message.person) && !tagsIn(message.text).some(({ login }) => login.toLowerCase() === self.login.toLowerCase()));
+      .filter((message) => !without.includes(message.person));
     const news = new Set(said.map(({ agent }) => agent));
     const working = this.working().filter((agent) => agent.id !== self.id && !without.includes(agent.person) && (!since || news.has(agent.id)));
     const agents = new Map(this.agents().map((agent) => [agent.id, agent]));
@@ -1412,8 +1464,8 @@ function numbered(name: string, isTaken: (name: string) => boolean): string {
 }
 const nameOf = ({ agent, login }: Tagged) => agent?.name ?? login;
 const ownName = ({ name, login }: Agent) => name.slice(login.length + 1);
-const inboxOf = ({ unread, askedIn, seen }: { unread: number; askedIn: number | null; seen: number }) => unread + (askedIn !== null && askedIn <= seen ? 1 : 0);
-const isUnread = ({ id, person }: Message, reader: number, seen: number) => id > seen && person !== reader;
+const inboxOf = ({ unread, askedIn, seen, open }: { unread: number; askedIn: number | null; seen: number; open?: Set<number> }) => unread + (!open && askedIn !== null && askedIn <= seen ? 1 : 0);
+const isUnread = ({ id, person }: Message, reader: number, { seen, open }: { seen: number; open?: Set<number> }) => (open ? open.has(id) : id > seen && person !== reader);
 const asViewed = ({ id, name, text, at, person, is_work }: Message, viewer: number, role: Role) => ({ id, person, name, text, at, isWork: is_work > 0, isDone: is_work === DONE, canDelete: role === "admin" || person === viewer });
 const summedUp = (talk: Talk & { unread: number; awaitsYou: boolean }) => ({
   id: talk.id,

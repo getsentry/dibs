@@ -213,7 +213,7 @@ function channelRows({ channel, name }) {
   if (!channel) return [notice(`There’s no #${name} here now. A channel is deleted 30 days after its last message. `, link(archive(), "messages", "All messages"))];
   const rows = [];
   const earlier = channel.total - channel.messages.length;
-  if (earlier) rows.push(notice(link(archive(channel.id), "earlier", plural(earlier, "earlier message"))));
+  rows.push(notice(earlier ? link(archive(channel.id), "earlier", plural(earlier, "earlier message")) : link(archive(channel.id), "earlier", "all messages")));
   const lines = channel.messages.map((message) => ({ at: message.at, message }));
   if (channel.name === MAIN) lines.push(...opened(earlier ? channel.messages[0].at : 0));
   let day;
@@ -275,7 +275,8 @@ function highlight(element, words) {
 }
 
 function searchRows(asked) {
-  if (!found || found.asked !== asked) return [notice(isLive ? "Searching…" : "Can’t search right now.")];
+  if (found?.asked !== asked) return [notice("Searching…")];
+  if (found.isFailed) return [notice("Couldn’t search. Press Enter to try again.")];
   const words = asked.split(/\s+/).filter((word) => word.length > 1);
   if (!words.length) return [notice("Type at least two letters.")];
   const { messages } = found;
@@ -376,7 +377,7 @@ function goTo(next) {
   if (find && document.activeElement !== find) find.value = asked ?? "";
   if (/^t\d+$/.test(name) && !channel) return location.replace(archive(name.slice(1)));
   render();
-  if (asked !== undefined && found?.asked !== asked) search(asked);
+  if (asked !== undefined && (found?.asked !== asked || found.isFailed)) search(asked);
   const top = left.get(address);
   if (top === undefined) toNews();
   else log.scrollTop = top;
@@ -388,8 +389,7 @@ async function search(asked) {
   const mine = (searching = new AbortController());
   const answer = asked.trim().length < 2 ? { messages: [] } : await post(`/${view.repository}/search.json`, asked, mine.signal).catch(() => undefined);
   if (mine.signal.aborted || place().asked !== asked) return;
-  if (!answer) return log.replaceChildren(notice("Couldn’t search. Try again in a minute."));
-  found = { ...answer, asked };
+  found = { ...(answer ?? { isFailed: true }), asked };
   render();
   toNews();
 }
@@ -465,7 +465,7 @@ function look() {
   clearTimeout(typing);
   const asked = find.value.trim();
   const next = asked ? SEARCH + encodeURIComponent(asked) : "";
-  if (next === address) return;
+  if (next === address) return found?.isFailed && search(asked);
   if (place().asked === undefined || !asked) location.hash = next;
   else {
     history.replaceState(null, "", next);
