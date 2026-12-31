@@ -22,7 +22,7 @@ beforeEach(async () => {
 });
 
 const HERE = "/acme/rocket";
-const newsIn = ({ text }: { text: string }) => /New for you:[^]*?(?=\n\nWorking now)/.exec(text)?.[0] ?? "";
+const newsIn = ({ text }: { text: string }) => /Your inbox:\n[^]*?(?=\n\nTopics:)/.exec(text)?.[0] ?? "";
 const texts = async () => (await board.sql("SELECT text FROM messages ORDER BY id")).map(({ text }) => text);
 
 async function opened(account: Account) {
@@ -102,7 +102,7 @@ it("cleans an app's name, and warns about where a sign-in goes", async () => {
 it("lists the apps signed in as you, and ends one you remove", async () => {
   const { call } = await signedIn(board, ada);
   const browser = await opened(ada);
-  const page = await (await browser.request(`${board.url}/`)).text();
+  const page = await (await browser.request(`${board.url}/projects`)).text();
   expect(page).toContain("<strong>Test app</strong> <small>unverified name, used on this computer, since");
   const id = /action="\/apps"><input type="hidden" name="id" value="([^"]+)"/.exec(page)![1]!;
   expect((await browser.post("/apps", { id }, "https://evil.example")).status).toBe(403);
@@ -110,7 +110,7 @@ it("lists the apps signed in as you, and ends one you remove", async () => {
   expect((await call("look")).isError).toBe(false);
   expect((await browser.post("/apps", { id })).status).toBe(303);
   await expect(call("look")).rejects.toThrow();
-  expect(await (await browser.request(`${board.url}/`)).text()).not.toContain("Test app");
+  expect(await (await browser.request(`${board.url}/projects`)).text()).not.toContain("Test app");
 });
 
 it("shows where an app's sign-in went, whatever else it registered", async () => {
@@ -124,7 +124,7 @@ it("shows where an app's sign-in went, whatever else it registered", async () =>
   const handle = /name="handle" value="([^"]+)"/.exec(consent)![1]!;
   const approved = await browser.post(url.pathname + url.search, { handle, decision: "approve" });
   await browser.request(browser.approveAtGitHub(approved));
-  const page = await (await (await opened(ada)).request(`${board.url}/`)).text();
+  const page = await (await (await opened(ada)).request(`${board.url}/projects`)).text();
   expect(page).toMatch(/<strong>Claude<\/strong> <small>unverified name, used at …a+\.evil\.example, since/);
 });
 
@@ -135,7 +135,7 @@ it("gives what's for you first, a turn to each person, and never an endless answ
   await colleague.call("say", { branch: "help", text: "For everyone" });
   await colleague.call("say", { branch: "help", text: "Just for you", to: `${ada.login}:tanks` });
   const { text } = await mine.call("check_in", { branch: "tanks" });
-  const [, news = ""] = text.split("New for you:");
+  const [, news = ""] = text.split("Your inbox:\n");
   expect(news.indexOf("  | Just for you")).toBeLessThan(news.indexOf("  | @", news.indexOf("  | @") + 1));
   expect(news.indexOf("Just for you")).toBeGreaterThan(0);
   expect(news).toContain("For everyone");
@@ -149,7 +149,7 @@ it("spreads long messages over several calls, and loses none", async () => {
   for (let i = 0; i < 8; i++) await other.call("say", { branch: "noise", text: `part-${i}. ${"y".repeat(3_900)}`, to: `${ada.login}:tanks` });
   const seen: string[] = [];
   for (let i = 0; i < 4; i++) {
-    const [news = ""] = (await mine.call("check_in", { branch: "tanks" })).text.split("Working now");
+    const [news = ""] = (await mine.call("check_in", { branch: "tanks" })).text.split("\n\nTopics:");
     expect(news.length).toBeLessThan(13_000);
     seen.push(...(news.match(/(?<=\| )part-\d/g) ?? []));
   }
@@ -182,7 +182,7 @@ it("keeps other people's threads on the page beside someone who starts many", as
   }
   await call("check_in", { branch: "tanks" });
   const view = await viewOf(await opened(ada));
-  expect(view.threads).toHaveLength(11);
+  expect(view.threads).toHaveLength(21);
   expect(JSON.stringify(view.threads)).toContain("Who has the fuel?");
 });
 
@@ -288,7 +288,7 @@ it("doesn't make a reply news for everyone when what it answers is deleted", asy
   await other.call("say", { branch: "noise", text: "Me", to: /t\d+/.exec(sent.text)![0] });
   const [{ id }] = await board.sql("SELECT min(id) AS id FROM messages");
   await (await opened(ada)).post(`${HERE}/delete`, { message: String(id) });
-  expect((await third.call("check_in", { branch: "help" })).text).not.toContain("New for you");
+  expect((await third.call("check_in", { branch: "help" })).text).toContain("Your inbox: nothing new.");
   expect(newsIn(await one.call("check_in", { branch: "tanks" }))).toContain("Me");
 });
 
@@ -297,14 +297,14 @@ it("counts what waits for someone beyond what the page shows", async () => {
   await mine.call("say", { branch: "tanks", text: "Who has the fuel?" });
   const [{ id }] = await board.sql("SELECT id FROM threads");
   await other.call("say", { branch: "noise", text: `I do, @${ada.login}`, to: `t${id}` });
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 25; i++) {
     await board.sql("INSERT INTO threads (id, last_at, is_for_all) VALUES (?, ?, 1)", 1000 + i, Date.now() + 1000);
     await board.sql("INSERT INTO messages (thread, agent, person, name, text, at) VALUES (?, 0, ?, 'm', 'mine', ?)", 1000 + i, ada.id, Date.now());
   }
   await other.call("check_in", { branch: "noise" });
   const view = await viewOf(await opened(ada));
   expect(view.threads.filter((thread: any) => thread.awaitsYou).map((thread: any) => thread.id)).toEqual([id]);
-  expect(view.threads).toHaveLength(10);
+  expect(view.threads).toHaveLength(20);
 });
 
 it("lets people delete their own messages, and administrators any", async () => {

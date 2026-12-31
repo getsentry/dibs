@@ -34,14 +34,13 @@ it("shows a public project's own logo, and asks GitHub for it once", async () =>
   board.github.files = { "README.md": "hi", "web/public/favicon.ico": "x", "public/favicon.svg": SVG };
   const { id, name } = added();
   const open = await opened(ada);
-  expect(await (await open("/")).text()).toContain(`src="/logo?of=${id}"`);
+  expect(await (await open("/projects")).text()).toContain(`src="/logo?of=${id}"`);
   const logo = await open(`/logo?of=${id}`);
   expect(logo.headers.get("Content-Type")).toBe("image/svg+xml");
   expect(logo.headers.get("Content-Security-Policy")).toContain("sandbox");
   expect(await logo.text()).toBe(SVG);
   await open(`/logo?of=${id}`);
   expect(board.github.requests.filter((asked) => asked.includes(`/repositories/${id}/git/trees`))).toHaveLength(1);
-  expect(await (await open(`/${name}`)).text()).toContain(`src="/logo?of=${id}"`);
 });
 
 it("never reads a private project, and shows a letter", async () => {

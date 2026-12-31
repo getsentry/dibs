@@ -10,7 +10,6 @@ beforeAll(async () => {
   board = await startBoard();
   board.github.add(43, "acme/comet");
   board.github.add(44, "bob/diary", true);
-  board.github.commits = [{ sha: "a".repeat(40), author: { login: "bob" }, commit: { message: "Public news", committer: { date: new Date().toISOString() } } }];
 });
 afterAll(() => board.stop());
 beforeEach(() => {
@@ -43,12 +42,12 @@ it("keeps projects apart, with one sign-in for all of them", async () => {
 it("shows each person their own projects", async () => {
   const agent = await signedIn(board, ada);
   await agent.call("check_in", { repository: "acme/comet", branch: "main" });
-  const mine = await (await opened(ada)).read("/");
+  const mine = await (await opened(ada)).read("/projects");
   expect(mine).toContain('href="/acme/rocket"');
   expect(mine).toContain('href="/acme/comet"');
   expect(mine).toContain(ada.login);
   expect(mine).not.toContain("diary");
-  const theirs = await (await opened(bob)).read("/");
+  const theirs = await (await opened(bob)).read("/projects");
   expect(theirs).toContain('href="/bob/diary"');
   expect(theirs).not.toContain("rocket");
 });
@@ -57,9 +56,9 @@ it("lists a project added later once it's opened", async () => {
   const { browser, read } = await opened(ada);
   board.github.add(++next, "acme/moon");
   ada.pushesOnlyTo!.push("acme/moon");
-  expect(await read("/")).not.toContain("moon");
+  expect(await read("/projects")).not.toContain("moon");
   expect(await read("/acme/moon")).toContain('"repository":"acme/moon"');
-  expect(await read("/")).toContain("moon");
+  expect(await read("/projects")).toContain("moon");
 });
 
 it("refreshes the list without going back to GitHub, while GitHub's token lasts", async () => {
@@ -74,9 +73,9 @@ it("refreshes the list without going back to GitHub, while GitHub's token lasts"
   };
   const isAtGitHub = async (response: Promise<Response>) => (await response).headers.get("Location")!.startsWith("https://github.com/login/oauth/authorize");
   ada.pushesOnlyTo.push(sun);
-  expect(await read("/")).not.toContain(sun);
+  expect(await read("/projects")).not.toContain(sun);
   expect((await refresh()).headers.get("Location")).toBe(`/${mars}`);
-  expect(await read("/")).toContain(sun);
+  expect(await read("/projects")).toContain(sun);
 
   const again = await opened(ada);
   const token = browser.cookies.get("__Host-dibs-github")!;
@@ -87,17 +86,17 @@ it("refreshes the list without going back to GitHub, while GitHub's token lasts"
   expect(await isAtGitHub(refresh())).toBe(false);
   board.github.tokens.clear();
   expect(await isAtGitHub(refresh())).toBe(true);
-  expect(await read("/")).toContain(ada.login);
+  expect(await read("/projects")).toContain(ada.login);
   await browser.post("/leave", {});
   expect([...browser.cookies.keys()].filter((name) => name.startsWith("__Host-dibs"))).toEqual([]);
 });
 
 it("drops a project from the list once the person can't push to it", async () => {
   const { read } = await opened(ada);
-  expect(await read("/")).toContain("comet");
+  expect(await read("/projects")).toContain("comet");
   ada.pushesOnlyTo = ["acme/rocket"];
   await board.sqlOf("Board", 43, "UPDATE people SET checked_at = 0");
-  expect(await read("/")).not.toContain("comet");
+  expect(await read("/projects")).not.toContain("comet");
 });
 
 it("tells nobody else that a private repository exists", async () => {
@@ -111,8 +110,6 @@ it("works for a private repository, and says what it can't see", async () => {
   const { call } = await signedIn(board, bob);
   const { text, isError } = await call("check_in", { repository: "bob/diary", branch: "main", doing: "Writing" });
   expect(isError).toBe(false);
-  expect(text).not.toContain("Public news");
-  expect(text).not.toContain("GitHub isn't answering");
   expect(await (await opened(bob)).read("/bob/diary")).toContain('"isPrivate":true');
 });
 
@@ -178,16 +175,16 @@ it("answers a stranger alike however often they ask, and checks them once", asyn
 
 it("keeps the list when GitHub refuses or half answers", async () => {
   const { browser, read } = await opened(ada);
-  expect(await read("/")).toContain("comet");
+  expect(await read("/projects")).toContain("comet");
   const answer = board.github.answer.bind(board.github);
   board.github.answer = async (request: any) =>
     /access_tokens|\/user\/installations\/77/.test(request.url) ? { body: "{}", status: 403 } : answer(request);
   board.github.appTokens.clear();
   try {
     for (const id of [42, 43]) await board.sqlOf("Board", id, "UPDATE people SET checked_at = 0");
-    expect(await read("/")).toContain("comet");
+    expect(await read("/projects")).toContain("comet");
     expect((await browser.request(`${board.url}/sign-in`)).headers.get("Location")).toBe("/");
-    expect(await read("/")).toContain("comet");
+    expect(await read("/projects")).toContain("comet");
   } finally {
     board.github.answer = answer;
   }
@@ -200,7 +197,7 @@ it("still signs in when GitHub can't list the projects", async () => {
   try {
     const { back, read } = await opened(ada);
     expect(back.status).toBe(303);
-    expect(await read("/")).toContain("None yet");
+    expect(await read("/projects")).toContain("None yet");
     expect(await read("/acme/rocket")).toContain('"repository":"acme/rocket"');
   } finally {
     board.github.answer = answer;
@@ -261,4 +258,55 @@ it("says which projects it couldn't check, instead of that there's nothing", asy
   board.github.isDown = false;
   expect(all.text).toMatch(/Couldn't check [^.]*acme\/rocket/);
   expect((await call("look", { repository: undefined, about: "tanks" })).text).toContain("Bigger tanks");
+});
+
+const homeOf = async (browser: Browser) => (await (await browser.request(`${board.url}/board.json`)).json()) as any;
+
+it("shows a person all their projects at once, with what waits for them, and nobody else's", async () => {
+  const [adas, bobs] = [await signedIn(board, ada), await signedIn(board, bob)];
+  await adas.call("check_in", { repository: "acme/comet", branch: "tanks", doing: "Home tanks" });
+  const topic = /t\d+/.exec((await adas.call("check_in", { repository: "acme/comet", branch: "tanks" })).text)![0];
+  await bobs.call("say", { repository: "acme/comet", branch: "engine", to: topic, text: `${"x".repeat(700)}` });
+  await bobs.call("say", { repository: "acme/comet", branch: "engine", text: `@${ada.login} which pump?` });
+  await adas.call("check_in", { repository: "acme/rocket", branch: "wings", doing: "Home wings" });
+  await bobs.call("check_in", { repository: "bob/diary", branch: "main", doing: "Home diary" });
+  const [mine, theirs] = [await opened(ada), await opened(bob)];
+  const home = await homeOf(mine.browser);
+  expect(home.channels).toEqual([{ repository: "acme/comet", inbox: 2 }, { repository: "acme/rocket", inbox: 0 }]);
+  const own = home.threads.filter(({ startedBy }: any) => [ada.id, bob.id].includes(startedBy.person));
+  expect(own.map(({ repository, title, inbox }: any) => [repository, title.slice(-11), inbox]).sort()).toEqual([
+    ["acme/comet", "Home tanks", 1],
+    ["acme/comet", "which pump?", 1],
+    ["acme/rocket", "Home wings", 0],
+  ]);
+  expect(own.find(({ title }: any) => title === "Home tanks").messages.map(({ text, isUnread }: any) => [text.length, isUnread])).toEqual([[10, false], [600, true]]);
+  expect(JSON.stringify(home)).not.toContain("diary");
+  expect(JSON.stringify(await homeOf(theirs.browser))).not.toMatch(/rocket|Home wings/);
+  expect(await mine.read("/")).toContain("Home wings");
+  expect(await mine.read("/acme/comet")).toContain('"channels":[{"repository":"acme/comet","inbox":0},{"repository":"acme/rocket","inbox":0}]');
+  await adas.call("check_in", { repository: "acme/comet", branch: "tanks" });
+  expect((await homeOf(mine.browser)).channels[0].inbox).toBe(1);
+  ada.pushesOnlyTo = ["acme/rocket"];
+  await board.sqlOf("Board", 43, "UPDATE people SET checked_at = 0");
+  expect(JSON.stringify(await homeOf(mine.browser))).not.toContain("comet");
+});
+
+it("says which project it couldn't load, and shows the others", async () => {
+  const { browser } = await opened(ada);
+  await homeOf(browser);
+  await board.sqlOf("Board", 43, "UPDATE people SET checked_at = 0");
+  board.github.isDown = true;
+  const home = await homeOf(browser);
+  board.github.isDown = false;
+  expect(home).toMatchObject({ missing: ["acme/comet"], channels: [{ repository: "acme/comet" }, { repository: "acme/rocket" }] });
+});
+
+it("keeps the page of all projects for who's signed in, and sends someone without any to where they add one", async () => {
+  expect((await fetch(`${board.url}/board.json`)).status).toBe(401);
+  expect(await (await fetch(`${board.url}/connect`)).text()).toContain(`${board.url}/mcp`);
+  const nobody = board.github.account(++next, `nobody-${next}`, false);
+  nobody.pushesOnlyTo = [];
+  const { browser } = await opened(nobody);
+  const answer = await browser.request(`${board.url}/`);
+  expect([answer.status, answer.headers.get("Location")]).toEqual([303, "/projects"]);
 });

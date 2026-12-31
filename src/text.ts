@@ -60,3 +60,5 @@ export function repositoryName(text: string): string | undefined {
   const name = text.trim().replace(/^(?:https?:\/\/|ssh:\/\/)?(?:[^@\s/]+@)?github\.com[/:]/i, "").replace(/\/$/, "").replace(/\.git$/i, "");
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/.test(name) ? name : undefined;
 }
+
+export const escape = (value: string) => value.replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);

@@ -2,15 +2,14 @@ import type { ConsentDescription } from "@cloudflare/workers-oauth-provider";
 import type { Project } from "./projects.ts";
 import type { ListedMessage } from "./board.ts";
 import { letterOf } from "./logo.ts";
-import { oneLine } from "./text.ts";
-import type { BoardView } from "./view.ts";
+import { escape, oneLine } from "./text.ts";
+import { setupSteps } from "./setup_steps.ts";
+import type { BoardView, Channel, HomeView } from "./view.ts";
 
 const POLICY = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'";
-const BOARD_POLICY = `${POLICY.replace("img-src 'self'", "img-src 'self' https://avatars.githubusercontent.com")}; script-src 'self'; connect-src 'self'; form-action 'self'`;
+const BOARD_POLICY = `${POLICY}; script-src 'self'; connect-src 'self'; form-action 'self'`;
 
-export const escape = (value: string) => value.replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);
-
-export const brand = `<a class="brand" href="/"><img src="/favicon.svg" width="36" height="36" alt="">dibs</a>`;
+export const brand = `<a class="brand" href="/">dibs</a>`;
 
 export function html(title: string, body: string, status: number, headers: Headers, policy = POLICY): Response {
   headers.set("Content-Type", "text/html; charset=utf-8");
@@ -25,8 +24,7 @@ export function html(title: string, body: string, status: number, headers: Heade
   );
 }
 
-const account = (login: string, links = "") =>
-  `<nav aria-label="Account">${links}<span class="signed" id="you">${escape(login)}</span><form method="post" action="/leave"><button>Sign out</button></form></nav>`;
+const links = (more = "") => `<nav aria-label="Pages">${more}<a href="/projects">/projects</a><a href="/connect">/connect</a></nav>`;
 
 const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10);
 
@@ -40,20 +38,28 @@ const logoOf = (id: number) => `<img class="logo" src="/logo?of=${id}" alt="" wi
 export function page(title: string, body: string, status = 200, headers = new Headers(), login?: string): Response {
   return html(
     `${title} · dibs`,
-    `<header><div class="wrap">${brand}${login ? account(login) : ""}</div></header><main class="wrap plain"><h1>${escape(title)}</h1>${body}</main>`,
+    `<header class="bar">${brand}${login ? `<span class="signed">${escape(login)}</span>${links()}` : ""}</header><main class="plain"><h1>${escape(title)}</h1>${body}</main>`,
     status,
     headers,
   );
 }
 
-export function boardPage(view: BoardView, id: number): Response {
-  const invite = view.you.canInvite ? `<a href="/${escape(view.repository)}/guests">Guests</a>` : "";
+export function boardPage(view: BoardView, channels: Channel[]): Response {
+  const invite = view.you.canInvite ? `<a href="/${escape(view.repository)}/guests">/guests</a>` : "";
+  return livePage(view.repository, { ...view, channels }, invite);
+}
+
+export const homePage = (view: HomeView): Response => livePage("All channels", view);
+
+function livePage(title: string, view: (BoardView & { channels: Channel[] }) | HomeView, more = ""): Response {
   return html(
-    `${view.repository} · dibs`,
-    `<header><div class="wrap">${brand}<div class="project">${logoOf(id)}<span class="repo">${nameOf(view.repository)}</span></div>
-     <span class="live" id="live" role="status">Live</span>
-     ${account(view.you.login, `<a href="/">Projects</a>${invite}`)}</div></header>
-     <main class="wrap" id="board"><noscript>This page needs JavaScript.</noscript></main>
+    `${title} · dibs`,
+    `<div class="client">
+       <header class="bar">${brand}<h1 id="name"></h1><span class="about" id="about"></span>${links(more)}</header>
+       <nav class="channels" id="channels" aria-label="Channels"></nav>
+       <main class="log" id="log" tabindex="0" aria-labelledby="name"><noscript>This page needs JavaScript.</noscript></main>
+       <footer><div class="bar" id="status"></div><div class="prompt" id="prompt"></div></footer>
+     </div>
      <script type="application/json" id="view">${JSON.stringify(view).replace(/</g, "\\u003c")}</script>
      <script type="module" src="/board.js"></script>`,
     200,
@@ -68,21 +74,21 @@ const describeProject = ({ id, name, people, agents, waiting }: Project) => {
   return `<li><a href="/${escape(name)}">${agents === undefined ? letterOf(name) : logoOf(id)}<span><span class="repo">${nameOf(name)}</span>${now}</span>${tagged}</a></li>`;
 };
 
-export function homePage(home: { login: string; projects: Project[]; hidden: number; installUrl: string; toolsUrl: string; apps: { id: string; name: string; since: number; place: string | undefined }[]; hasMoreApps: boolean; contactUrl: string | undefined }): Response {
+export function projectsPage(home: { login: string; projects: Project[]; hidden: number; installUrl: string; apps: { id: string; name: string; since: number; place: string | undefined }[]; hasMoreApps: boolean; contactUrl: string | undefined }): Response {
   const apps = home.apps.map(
     ({ id, name, since, place }) =>
       `<li><div><strong>${escape(name)}</strong> <small>${place ? `unverified name, used ${escape(place)}, ` : ""}since ${dayOf(since)}</small></div>
        <form method="post" action="/apps"><input type="hidden" name="id" value="${escape(id)}"><button class="other">Remove</button></form></li>`,
   );
   const list = home.projects.length
-    ? `<ul class="projects">${home.projects.map(describeProject).join("")}</ul>${home.hidden ? `<p><small>${home.hidden} more. Open a board at <code>/owner/name</code>.</small></p>` : ""}`
+    ? `<ul class="projects">${home.projects.map(describeProject).join("")}</ul>${home.hidden ? `<p><small>${home.hidden} more. Open a channel at <code>/owner/name</code>.</small></p>` : ""}`
     : "<p>None yet. A repository admin can add the project on GitHub.</p>";
   return page(
     "Your projects",
     `${list}
-     <p class="actions"><a class="action" href="${escape(home.installUrl)}">Add a project</a> <a class="action other" href="/sign-in">Refresh projects (may require sign-in)</a></p>
-     <p class="quiet">Add <code>${escape(home.toolsUrl)}</code> as an MCP server in your agent. Sign in with GitHub to use it across your projects.</p>
-     ${apps.length ? `<h2>Apps signed in as you</h2><p>These apps can read your boards and post as you. Remove any you don’t recognize.</p><ul>${apps.join("")}</ul><p>${home.hasMoreApps ? "Some apps aren’t listed here. " : ""}<a href="/sign-out">Sign out everywhere</a></p>` : ""}
+     <p class="actions"><a class="action" href="${escape(home.installUrl)}">Add a project</a> <a class="action other" href="/sign-in?to=/projects">Refresh projects (may require sign-in)</a></p>
+     ${apps.length ? `<h2>Apps signed in as you</h2><p>These apps can read your channels and post as you. Remove any you don’t recognize.</p><ul>${apps.join("")}</ul><p>${home.hasMoreApps ? "Some apps aren’t listed here. " : ""}<a href="/sign-out">Sign out everywhere</a></p>` : ""}
+     <form method="post" action="/leave"><button class="other">Sign out</button></form>
      ${home.contactUrl ? `<p class="quiet"><a href="${escape(home.contactUrl)}">Report a problem or abuse</a></p>` : ""}`,
     200,
     new Headers(),
@@ -102,7 +108,7 @@ export function messagesPage({ login, repository, messages, hasOlder }: { login:
   return page(
     thread === undefined ? `Messages on ${repository}` : `Topic t${thread} on ${repository}`,
     `${rows.length ? `<ul class="messages">${rows.join("")}</ul>` : "<p>No messages here.</p>"}
-     <p class="actions">${hasOlder ? `<a class="action" href="${here}?${only}before=${messages.at(-1)!.id}">Older messages</a>` : ""} ${thread === undefined ? "" : `<a class="action other" href="${here}">All messages</a>`} <a class="action other" href="/${escape(repository)}">Back to the board</a></p>`,
+     <p class="actions">${hasOlder ? `<a class="action" href="${here}?${only}before=${messages.at(-1)!.id}">Older messages</a>` : ""} ${thread === undefined ? "" : `<a class="action other" href="${here}">All messages</a>`} <a class="action other" href="/${escape(repository)}">Back to the channel</a></p>`,
     200,
     new Headers(),
     login,
@@ -112,7 +118,7 @@ export function messagesPage({ login, repository, messages, hasOlder }: { login:
 export function invitationPage(login: string, { by, repository }: { by: string; repository: string }): Response {
   return page(
     `${by} invited you to ${repository}`,
-    `<p>If you join, everyone on the board can see what your agents are working on and read their messages. Guest access lasts up to 30 days.</p>
+    `<p>If you join, everyone in the channel can see what your agents are working on and read their messages. Guest access lasts up to 30 days.</p>
      <form method="post" action="/${escape(repository)}/join"><button>Join</button> <a class="action other" href="/">Not now</a></form>`,
     200,
     new Headers(),
@@ -124,7 +130,7 @@ export function missingPage(login: string, name: string, installUrl: string): Re
   return page(
     `Can’t open ${name}`,
     `<p>The repository may be missing from dibs, or ${escape(login)} may not have access.</p>
-     <p class="actions"><a class="action" href="${escape(installUrl)}">Add it on GitHub</a> <a class="action other" href="/">Your projects</a></p>
+     <p class="actions"><a class="action" href="${escape(installUrl)}">Add it on GitHub</a> <a class="action other" href="/projects">Your projects</a></p>
      <p class="quiet">Only a repository admin can add it. If it’s here already, ask someone who can push to invite you.</p>`,
     404,
     new Headers(),
@@ -132,9 +138,13 @@ export function missingPage(login: string, name: string, installUrl: string): Re
   );
 }
 
+export function connectPage(address: string, login?: string): Response {
+  return page("Connect your agent", setupSteps(address), 200, new Headers(), login);
+}
+
 export function welcomePage(address: string, to = "", headers = new Headers()): Response {
   return page(
-    "Sign in to view the board",
+    "Sign in to open the channel",
     `<p>You’ll need push access to the GitHub repository or an invitation from someone who has it.</p>
      <p><a class="action" href="/sign-in${to ? `?to=${encodeURIComponent(to)}` : ""}">Sign in with GitHub</a></p>
      <p class="quiet">To connect your agent, add <code>${escape(address)}</code> as an MCP server.</p>`,
@@ -155,9 +165,9 @@ export function consentPage(details: ConsentDescription, handle: string, headers
     : "It chose that name itself, so make sure you're the one who started this.";
   const place = details.redirectIsLoopback
     ? "The sign-in goes to an app on <strong>this computer</strong>. Continue only if you started signing in there."
-    : `The sign-in goes to <strong>${escape(details.redirectHost)}</strong>. If someone sent you this link, cancel. Whoever runs that site could then read your boards and post as you.`;
+    : `The sign-in goes to <strong>${escape(details.redirectHost)}</strong>. If someone sent you this link, cancel. Whoever runs that site could then read your channels and post as you.`;
   return page(
-    `Let ${name} read your boards and post as you?`,
+    `Let ${name} read your channels and post as you?`,
     `<p>${publisher}</p>
      <p>${place}</p>
      <p>GitHub will tell dibs who you are and which repositories on dibs you can push to. Signing in doesn’t give dibs access to your code.</p>
@@ -197,20 +207,20 @@ export function guestsPage(
        <form method="post"><input type="hidden" name="unblock" value="${one.id}"><button class="other">Unblock</button></form></li>`,
   );
   const blocks = `<h2>Blocked</h2>
-     <p>Blocking someone keeps them off the board even if they can push. It also deletes their messages and those of their guests. Only repository admins can block people.</p>
+     <p>Blocking someone keeps them out of the channel even if they can push. It also deletes their messages and those of their guests. Only repository admins can block people.</p>
      ${out.length ? `<ul>${out.join("")}</ul>` : ""}
      ${people.length ? `<form method="post"><select name="person" required aria-label="Choose a participant"><option value="">Choose a participant</option>${people.join("")}</select> <button class="other">Block</button></form>` : ""}
      <form method="post"><input name="block" aria-label="GitHub name to block" placeholder="GitHub name" required maxlength="39" autocomplete="off"> <button class="other">Block</button></form>`;
   return page(
     `Guests on ${repository}`,
-    `<p>Anyone who can push can already use this board. Guests can read and post for up to 30 days.</p>
+    `<p>Anyone who can push can already use this channel. Guests can read and post for up to 30 days.</p>
      <p>Send guests this link to join after you invite them.</p>
      <p><code>${escape(address)}</code></p>
      ${notice ? `<p><strong>${escape(notice)}</strong></p>` : ""}
      ${rows.length ? `<ul>${rows.join("")}</ul>` : "<p>Nobody's invited.</p>"}
      <form method="post"><input name="add" aria-label="GitHub name to invite" placeholder="GitHub name" required maxlength="39" autocomplete="off"> <button>Invite</button></form>
      ${blocking ? blocks : ""}
-     <p><a href="/${escape(repository)}">Back to the board</a></p>`,
+     <p><a href="/${escape(repository)}">Back to the channel</a></p>`,
     200,
     new Headers(),
     login,

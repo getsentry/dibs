@@ -1,3 +1,19 @@
+type Thread = BoardView["threads"][number];
+
+export type ProjectOverview = {
+  threads: (Pick<Thread, "id" | "title" | "startedBy" | "waitsFor" | "at" | "total" | "unread" | "awaitsYou" | "askedIn" | "messages"> & { inbox: number })[];
+};
+
+export type Channel = { repository: string; inbox: number };
+
+export type HomeView = {
+  you: { id: number; login: string };
+  channels: Channel[];
+  hidden: number;
+  missing: string[];
+  threads: (ProjectOverview["threads"][number] & { repository: string })[];
+};
+
 export type BoardView = {
   repository: string;
   isPrivate: boolean;
@@ -19,11 +35,10 @@ export type BoardView = {
     at: number;
     agents: number[];
     total: number;
+    unread: number;
     awaitsYou: boolean;
     askedIn: number | null;
     yourBranches: string[];
-    messages: { id: number; person: number; name: string; text: string; at: number; canDelete: boolean }[];
+    messages: { id: number; person: number; name: string; text: string; at: number; isWork: boolean; isUnread: boolean; canDelete: boolean }[];
   }[];
-  commits: { sha: string; subject: string; by: string; hasAccount: boolean; at: number }[];
-  isComplete: boolean;
 };

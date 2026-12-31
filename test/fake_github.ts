@@ -19,13 +19,11 @@ export class FakeGitHub {
   codes = new Map<string, Code>();
   repositories: Repository[] = [{ id: 42, name: REPOSITORY, isPrivate: false, isInstalled: true }];
   isDown = false;
-  isActivityDown = false;
   omitPermissions = false;
   appTokens = new Set<string>();
   requests: string[] = [];
   holdNextPermission: Promise<void> | undefined;
   authorizations: URL[] = [];
-  commits: unknown[] = [];
   pulls: any[] = [];
   files: Record<string, Buffer | string> = {};
 
@@ -125,8 +123,6 @@ export class FakeGitHub {
   }
 
   private readPublic(rest: string) {
-    if (this.isActivityDown) return json({}, 503);
-    if (rest === "/commits") return json(this.commits);
     if (rest === "/pulls") return json(this.pulls);
     const files = Object.entries(this.files);
     if (rest === "/git/trees/HEAD") return json({ tree: files.map(([path, body], at) => ({ path, mode: "100644", type: "blob", sha: `sha${at}`, size: Buffer.byteLength(body) })) });

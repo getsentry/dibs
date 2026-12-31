@@ -110,6 +110,22 @@ it("still delivers what was said before there were topics", async () => {
   ]);
 });
 
+it("makes topics of what agents already did, once", async () => {
+  const database = new MemoryDatabase();
+  boardIn(database);
+  const now = Date.now();
+  for (const [id, branch, doing, hours] of [[1, "tanks", "Bigger tanks", 1], [2, "old", "Long gone", 30], [3, "silent", "", 1]] as const)
+    database.exec("INSERT INTO agents (id, person, login, branch, name, doing, called_at, arrived_after) VALUES (?, 1, 'ada', ?, ?, ?, ?, 0)", id, branch, `ada:${branch}`, doing, now - hours * 3_600_000);
+  database.exec("ALTER TABLE threads DROP COLUMN work_of");
+  database.exec("ALTER TABLE messages DROP COLUMN is_work");
+  boardIn(database);
+  boardIn(database);
+  expect(database.exec("SELECT threads.title, threads.work_of, messages.text, messages.agent, messages.is_work, messages.at FROM threads JOIN messages ON messages.thread = threads.id").toArray()).toEqual([
+    { title: "Bigger tanks", work_of: 1, text: "Bigger tanks", agent: 1, is_work: 1, at: now - 3_600_000 },
+  ]);
+  expect(database.exec("SELECT agent, follows FROM members").toArray()).toEqual([{ agent: 1, follows: 1 }]);
+});
+
 it("keeps a topic's title when its first message has to make room", async () => {
   const database = new MemoryDatabase();
   const { board } = boardIn(database);

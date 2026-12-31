@@ -11,10 +11,11 @@ import { authorizeUrl, base64url, GitHubUnavailable, identify, readPerson, type 
 import { isKnownApp } from "./known_apps.ts";
 import { landingPage } from "./landing.ts";
 import { letterOf } from "./logo.ts";
-import { askToSignOut, boardPage, consentPage, guestsPage, homePage, invitationPage, message, messagesPage, missingPage, welcomePage } from "./pages.ts";
-import { listProjects } from "./projects.ts";
+import { askToSignOut, boardPage, connectPage, consentPage, guestsPage, homePage, projectsPage, invitationPage, message, messagesPage, missingPage, welcomePage } from "./pages.ts";
+import { channelsOf, listProjects, overviewOf } from "./projects.ts";
 import { openToken, sealToken } from "./sealed_token.ts";
 import { oneLine, sha256 } from "./text.ts";
+import type { BoardView, HomeView } from "./view.ts";
 
 const STATE_COOKIE = "__Host-github-state";
 const SESSION_COOKIE = "__Host-dibs";
@@ -23,11 +24,12 @@ const GITHUB_TOKEN_SECONDS = 8 * 60 * 60;
 const PAGE_STATE = "page.";
 const SIGN_OUT_STATE = "signout.";
 const TEN_MINUTES = 600;
+const DATA_HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin" };
 const MOST_APPS = 50;
 const LONGEST_PLACE = 60;
 
 class Blocked extends Error {}
-const RETURN_PATH = /^\/[A-Za-z0-9][A-Za-z0-9_-]*\/[A-Za-z0-9._-]+(?:\/guests)?$/;
+const RETURN_PATH = /^\/projects$|^\/[A-Za-z0-9][A-Za-z0-9_-]*\/[A-Za-z0-9._-]+(?:\/guests)?$/;
 
 const callback = (env: Env) => new URL("/callback", env.PUBLIC_URL).toString();
 const toolsUrl = (env: Env) => new URL("/mcp", env.PUBLIC_URL).toString();
@@ -84,11 +86,26 @@ export async function comeBack(request: Request, env: Env): Promise<Response> {
 export async function home(request: Request, env: Env): Promise<Response> {
   const session = await sessionOf(request, env);
   if (!session) return welcome(request, env);
-  return homePage({
+  const overview = await overviewOf(env, { id: session.person.id, login: session.login });
+  return overview.channels.length ? homePage(overview) : redirect(new Headers(), "/projects", 303);
+}
+
+export async function homeData(request: Request, env: Env): Promise<Response> {
+  const session = await sessionOf(request, env);
+  return session ? asData(request, await overviewOf(env, { id: session.person.id, login: session.login })) : new Response(null, { status: 401, headers: DATA_HEADERS });
+}
+
+export async function connect(request: Request, env: Env): Promise<Response> {
+  return connectPage(toolsUrl(env), (await sessionOf(request, env))?.login);
+}
+
+export async function projects(request: Request, env: Env): Promise<Response> {
+  const session = await sessionOf(request, env);
+  if (!session) return welcome(request, env, "/projects");
+  return projectsPage({
     login: session.login,
     ...(await listProjects(env, session.person.id)),
     installUrl: installUrl(env),
-    toolsUrl: toolsUrl(env),
     ...(await appsOf(env, session.person.id)),
     contactUrl: env.CONTACT_URL,
   });
@@ -119,7 +136,7 @@ export async function removeApp(request: Request, env: Env): Promise<Response> {
   const session = await sessionOf(request, env);
   const id = String((await request.formData()).get("id") ?? "");
   if (session && /^[A-Za-z0-9_-]{1,100}$/.test(id)) await env.OAUTH_PROVIDER.revokeGrant(id, String(session.person.id));
-  return redirect(new Headers(), "/", 303);
+  return redirect(new Headers(), "/projects", 303);
 }
 
 export async function deleteMessage(request: Request, env: Env, name: string): Promise<Response> {
@@ -153,7 +170,7 @@ export async function board(request: Request, env: Env, name: string): Promise<R
   if (invitation) return invitationPage(session.login, invitation);
   if ("refused" in answer) return refuse(env, session.login, name, answer.refused);
   await env.accountOf(session.person.id).useRepository(found.id, answer.view.repository);
-  return boardPage(answer.view, found.id);
+  return boardPage(answer.view, await channelsOf(env, session.person.id));
 }
 
 export async function logo(request: Request, env: Env): Promise<Response> {
@@ -173,17 +190,20 @@ export async function logo(request: Request, env: Env): Promise<Response> {
 }
 
 export async function boardData(request: Request, env: Env, name: string): Promise<Response> {
-  const headers: Record<string, string> = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin" };
-  const refused = (status: number) => new Response(null, { status, headers });
+  const refused = (status: number) => new Response(null, { status, headers: DATA_HEADERS });
   const visit = await visitOf(request, env, name);
   if (!visit) return refused(401);
   const { session, found } = visit;
   const answer = "refused" in found ? found : await env.boardOf(found.id).view(session.person.id);
   if ("refused" in answer) return refused(STATUS_OF_REFUSAL[answer.refused]);
-  const text = JSON.stringify(answer.view);
+  return asData(request, answer.view);
+}
+
+async function asData(request: Request, view: HomeView | BoardView): Promise<Response> {
+  const text = JSON.stringify(view);
   const version = `"${await sha256(text)}"`;
   const isKnown = request.headers.get("If-None-Match")?.replace(/^W\//, "") === version;
-  return new Response(isKnown ? null : text, { status: isKnown ? 304 : 200, headers: { ...headers, ETag: version, "Content-Type": "application/json" } });
+  return new Response(isKnown ? null : text, { status: isKnown ? 304 : 200, headers: { ...DATA_HEADERS, ETag: version, "Content-Type": "application/json" } });
 }
 
 export async function guests(request: Request, env: Env, name: string): Promise<Response> {
@@ -212,7 +232,7 @@ export async function guests(request: Request, env: Env, name: string): Promise<
       try {
         const outcome = await (isBlocking ? board.block(person, form.has("person") ? known : adding) : board.addGuest(person, adding));
         isDone = outcome === "added" || outcome === "blocked";
-        if (outcome === "unknown_user") notice = adding ? `GitHub has no person called ${adding}.${isBlocking ? " If they're in the list of who was here, choose them there." : ""}` : "They're gone from this board already.";
+        if (outcome === "unknown_user") notice = adding ? `GitHub has no person called ${adding}.${isBlocking ? " If they're in the list of who was here, choose them there." : ""}` : "They're gone from this channel already.";
         if (outcome === "too_many") notice = "There are too many guests already. Remove one first.";
         if (outcome === "is_blocked") notice = `${adding} is blocked here. Someone who administers the repository can change that.`;
         if (outcome === "is_admin") notice = `${adding || "This person"} administers the repository, so they can't be blocked.`;
@@ -277,7 +297,7 @@ async function visitOf(request: Request, env: Env, name: string) {
 function refuse(env: Env, login: string, name: string, reason: Refusal | "too_often"): Response {
   if (reason === "too_often") return message("That was a bit fast", "Try again in a minute.", 429);
   if (reason === "github_unavailable")
-    return message("The board can't open right now", "dibs couldn’t check your access with GitHub. Try again in a minute.", 503);
+    return message("The channel can't open right now", "dibs couldn’t check your access with GitHub. Try again in a minute.", 503);
   return missingPage(login, name, installUrl(env));
 }
 

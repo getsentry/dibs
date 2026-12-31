@@ -49,7 +49,7 @@ it("shows someone who can push what the agents do and say", async () => {
   const view = (await (await get(browser, "/acme/rocket/board.json")).json()) as any;
   expect(view.you).toEqual({ id: ada.id, login: ada.login, canInvite: true });
   expect(view.agents).toMatchObject([{ login: ada.login, doing: "A second engine", isGuest: false }]);
-  expect(view.threads).toMatchObject([{ total: 1, agents: [view.agents[0].id], title: "Who has the fuel?", startedBy: { person: ada.id }, waitsFor: [], messages: [{ text: "Who has the fuel?" }] }]);
+  expect(view.threads).toMatchObject(["Who has the fuel?", "A second engine"].map((text) => ({ total: 1, agents: [view.agents[0].id], title: text, startedBy: { person: ada.id }, waitsFor: [], messages: [{ text }] })));
   expect(await (await get(browser, BOARD)).text()).toContain("A second engine");
 });
 
@@ -77,7 +77,7 @@ it("shows strangers nothing of a project, signed in or not", async () => {
   const nowhere = await get(browser, "/acme/nowhere");
   const text = await refused.text();
   expect((await nowhere.text()).replaceAll("nowhere", "rocket")).toBe(text);
-  expect(await (await get(browser, "/")).text()).not.toContain("rocket");
+  expect(await (await get(browser, "/projects")).text()).not.toContain("rocket");
   const visitor = new Browser(board, stranger);
   expect((await get(visitor, `${BOARD}/board.json`)).status).toBe(401);
   for (const page of [text, await (await get(visitor, BOARD)).text(), await (await get(visitor, "/")).text()]) expect(page).not.toContain("Secret tanks");
@@ -108,7 +108,7 @@ it("shows the landing page at / when signed out, with this server's address", as
   expect(page).toContain("Settings &gt; Extensions");
   expect(page).toContain('href="https://meh.tools/"');
   expect(page).toContain("In meh");
-  expect(page).toContain("Whoever runs this server can read every board on it.");
+  expect(page).toContain("Whoever runs this server can read every channel on it.");
   expect(page).not.toContain("People at Sentry");
   expect(await landingPage("https://dibs.sentry.dev/mcp").text()).toContain("People at Sentry run <strong>dibs.sentry.dev</strong>");
 });
@@ -119,7 +119,7 @@ it("shows the plain sign-in page for /owner/name when signed out, alike whether 
   expect([existing.status, missing.status]).toEqual([200, 200]);
   const existingHtml = await existing.text();
   const missingHtml = await missing.text();
-  expect(existingHtml).toContain('<main class="wrap plain">');
+  expect(existingHtml).toContain('<main class="plain">');
   expect(existingHtml).not.toContain("Shortened from a test with two Claude Code agents.");
   expect(existingHtml).toContain('href="/sign-in?to=%2Facme%2Frocket"');
   expect(existingHtml).toContain(`${board.url}/mcp`);
@@ -134,10 +134,10 @@ it("lets guests read, but not invite", async () => {
   expect(await (await get(browser, BOARD)).text()).not.toContain("/guests");
   expect((await get(browser, `${BOARD}/guests`)).status).toBe(403);
   await browser.post(`${BOARD}/guests`, { add: "someone" });
-  expect(await (await get(browser, "/")).text()).toContain('href="/acme/rocket"');
+  expect(await (await get(browser, "/projects")).text()).toContain('href="/acme/rocket"');
   await board.sql("UPDATE guests SET until = 1 WHERE id = ?", stranger.id);
   expect((await get(browser, `${BOARD}/board.json`)).status).toBe(404);
-  expect(await (await get(browser, "/")).text()).not.toContain("rocket");
+  expect(await (await get(browser, "/projects")).text()).not.toContain("rocket");
 });
 
 it("asks to sign in again before inviting, and can't call tools", async () => {
@@ -264,8 +264,8 @@ it("shows every thread, also beside a busy one, and who follows it", async () =>
   );
   const { browser } = await opened(ada);
   const view = (await (await get(browser, "/acme/rocket/board.json")).json()) as any;
-  expect(view.threads.map((thread: any) => [thread.messages.length, thread.total]).sort()).toEqual([[1, 1], [20, 401]]);
-  const quiet = view.threads.find((thread: any) => thread.total === 1);
+  expect(view.threads.map((thread: any) => [thread.messages.length, thread.total]).sort()).toEqual([[1, 1], [1, 1], [20, 401]]);
+  const quiet = view.threads.find((thread: any) => thread.title === "Quiet thread");
   expect(quiet.agents).toContain(view.agents.find((other: any) => other.name.endsWith("bob/one")).id);
 });
 
@@ -288,17 +288,6 @@ it("replaces the session of an earlier sign-in", async () => {
   expect((await get(browser, `${BOARD}/board.json`)).status).toBe(401);
 });
 
-it("marks a commit whose author has no GitHub account, and cleans its text", async () => {
-  const own = await startBoard();
-  const committer = { date: new Date().toISOString() };
-  own.github.commits = [{ sha: "a".repeat(40), author: null, commit: { message: "Fix \u202eit", author: { name: "ada" }, committer } }] as any;
-  const browser = new Browser(own, own.github.account(1, "ada", true));
-  await browser.request(browser.approveAtGitHub(await browser.request(`${own.url}/sign-in`)));
-  const view = (await (await browser.request(`${own.url}/acme/rocket/board.json`)).json()) as any;
-  expect(view.commits).toMatchObject([{ by: "ada", hasAccount: false, subject: "Fix it" }]);
-  await own.stop();
-});
-
 it("keeps the page of someone who can push open when they're removed as a guest", async () => {
   const bob = board.github.account(++next, `bob-${next}`, true);
   const { browser } = await opened(bob);
@@ -319,9 +308,23 @@ it.skipIf(process.env.DIBS_HOST === "postgres")("reads the messages once for man
   expect(await (await get(browser, "/acme/rocket/board.json")).text()).toContain('"text":"Second"');
 });
 
-it("shows people's GitHub pictures on the board, and lets no other page load from elsewhere", async () => {
+it("lets no page load anything from elsewhere", async () => {
   const { browser } = await opened(ada);
-  const policyOf = async (path: string) => (await get(browser, path)).headers.get("Content-Security-Policy");
-  expect(await policyOf(BOARD)).toContain("img-src 'self' https://avatars.githubusercontent.com;");
-  expect(await policyOf("/")).toContain("img-src 'self';");
+  for (const path of [BOARD, "/", "/projects", "/connect"]) {
+    const policy = (await get(browser, path)).headers.get("Content-Security-Policy");
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).not.toContain("http");
+  }
+});
+
+it("marks what an agent does, and what a person's agents haven't read", async () => {
+  const [mine, other] = [await signedIn(board, ada), await signedIn(board, board.github.account(++next, `bob-${next}`, true))];
+  await mine.call("check_in", { branch: "tanks", doing: "Bigger tanks" });
+  const [{ id }] = await board.sql("SELECT max(id) AS id FROM threads");
+  await other.call("say", { branch: "engine", to: `t${id}`, text: "Leave room" });
+  const { browser } = await opened(ada);
+  const messages = async () => ((await (await get(browser, `${BOARD}/board.json`)).json()) as any).threads.find((thread: any) => thread.id === id).messages.map(({ text, isWork, isUnread }: any) => [text, isWork, isUnread]);
+  expect(await messages()).toEqual([["Bigger tanks", true, false], ["Leave room", false, true]]);
+  await mine.call("check_in", { branch: "tanks", doing: "Bigger tanks, with room" });
+  expect(await messages()).toEqual([["Bigger tanks", true, false], ["Leave room", false, false], ["Bigger tanks, with room", true, false]]);
 });

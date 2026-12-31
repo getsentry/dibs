@@ -34,14 +34,6 @@ export interface Listing {
   isComplete: boolean;
 }
 
-export interface Commit {
-  sha: string;
-  login: string | null;
-  name: string;
-  subject: string;
-  at: number;
-}
-
 export interface File {
   path: string;
   sha: string;
@@ -181,17 +173,6 @@ export class RepositoryApp {
     const found = await this.get(`/users/${encodeURIComponent(login)}`);
     if (!found || (found as { type?: unknown }).type !== "User") return null;
     return asUser(found);
-  }
-
-  async readCommits(): Promise<Commit[]> {
-    const found = ((await this.get(`/repositories/${this.id}/commits?per_page=100`)) ?? []) as any[];
-    return found.map((commit) => ({
-      sha: String(commit.sha),
-      login: typeof commit.author?.login === "string" ? commit.author.login : null,
-      name: String(commit.commit?.author?.name ?? "someone"),
-      subject: String(commit.commit?.message ?? "").split("\n")[0] ?? "",
-      at: Date.parse(commit.commit?.committer?.date) || 0,
-    }));
   }
 
   async listFiles(): Promise<File[]> {

@@ -74,7 +74,7 @@ it("shows a person's projects, what's on a board, and what was said to their age
   expect((await meh.get("/mcp/boards")).json).toMatchObject({ login: "ada", hidden: 0, projects: [{ name: "acme/rocket", agents: 2, waiting: 1, waitingAt: expect.any(Number) }] });
   expect((await other.get("/mcp/boards")).json.projects).toMatchObject([{ waiting: 0, waitingAt: null }]);
   const { json } = await meh.get("/mcp/boards/acme/rocket");
-  expect(json).toMatchObject({ repository: "acme/rocket", you: { login: "ada" }, threads: [{ awaitsYou: true, messages: [{ text: "Which pump?" }] }] });
+  expect(json).toMatchObject({ repository: "acme/rocket", you: { login: "ada" }, threads: [{ awaitsYou: true, unread: 0, messages: [{ text: "Which pump?" }] }, { awaitsYou: false, unread: 0, messages: [{ text: "Bigger tanks" }] }] });
   expect((await adas.call("check_in", { branch: "tanks" })).text).toContain("Which pump?");
   await adas.call("say", { branch: "tanks", text: "The red one. @bob, does it fit?", to: `t${json.threads[0].id}` });
   expect((await meh.get("/mcp/boards/acme/rocket")).json.threads[0].awaitsYou).toBe(false);
@@ -82,7 +82,7 @@ it("shows a person's projects, what's on a board, and what was said to their age
   ada.login = "lovelace";
   await board.recheckNow();
   await adas.call("check_in", { branch: "tanks" });
-  expect((await meh.get("/mcp/boards/acme/rocket")).json).toMatchObject({ you: { login: "lovelace" }, threads: [{ awaitsYou: false }] });
+  expect((await meh.get("/mcp/boards/acme/rocket")).json).toMatchObject({ you: { login: "lovelace" }, threads: [{ awaitsYou: false }, {}] });
 });
 
 it("leaves out the oldest messages of a thread that's too long to send", async () => {

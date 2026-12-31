@@ -4,7 +4,7 @@ import type { Env, Person } from "./env.ts";
 import type { Limit } from "./host.ts";
 import { withKnownApps } from "./known_apps.ts";
 import { message } from "./pages.ts";
-import { authorize, board, boardData, comeBack, deleteMessage, guests, home, join, leave, logo, messages, removeApp, signOutPage, viewSignIn } from "./sign_in.ts";
+import { authorize, board, boardData, comeBack, connect, deleteMessage, guests, home, homeData, join, leave, logo, messages, projects, removeApp, signOutPage, viewSignIn } from "./sign_in.ts";
 import { networkOf, repositoryName } from "./text.ts";
 import { serveTools } from "./tools.ts";
 import { receiveWebhook } from "./webhook.ts";
@@ -45,6 +45,9 @@ const pages = (publicUrl: string) => ({
     if (pathname === "/callback" && request.method === "GET") return comeBack(request, env);
     if (pathname === "/sign-out") return signOutPage(request, env);
     if (pathname === "/" && request.method === "GET") return home(request, env);
+    if (pathname === "/board.json" && request.method === "GET") return homeData(request, env);
+    if (pathname === "/projects" && request.method === "GET") return projects(request, env);
+    if (pathname === "/connect" && request.method === "GET") return connect(request, env);
     if (pathname === "/logo" && request.method === "GET") return logo(request, env);
     if (pathname === "/sign-in" && request.method === "GET") return viewSignIn(request, env);
     if (pathname === "/apps" && request.method === "POST") return removeApp(request, env);
