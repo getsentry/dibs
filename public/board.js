@@ -260,7 +260,7 @@ function render() {
 const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
 const toEnd = () => (log.scrollTop = log.scrollHeight);
 
-function goTo(next) {
+function goTo(next, isFirst = false) {
   address = next;
   const topic = /^#t(\d+)$/.exec(address)?.[1];
   if (topic && !isHome && !place().topic) return location.replace(`/${view.repository}/messages?thread=${topic}`);
@@ -269,7 +269,7 @@ function goTo(next) {
   const isOpening = Boolean(place().topic);
   render();
   if (isOpening) {
-    left ??= { top, key };
+    if (!isFirst) left ??= { top, key };
     log.scrollTop = 0;
     if (key) log.focus({ preventScroll: true });
   } else if (left) {
@@ -356,6 +356,6 @@ addEventListener("keydown", (event) => {
 document.addEventListener("visibilitychange", refresh);
 setInterval(() => (document.querySelector("#clock").textContent = `[${clock(Date.now())}]`), CLOCK_MS);
 
-goTo(address);
+goTo(address, true);
 document.querySelector("#channels [aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" });
 waiting = setTimeout(refresh, isHome ? REFRESH_MS : 0);

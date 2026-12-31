@@ -633,8 +633,9 @@ export class Board implements Core {
     const workers = this.sql.exec<{ agent: number }>("SELECT DISTINCT agent FROM messages WHERE is_work = 1 AND id IN (SELECT value FROM json_each(?))", these).toArray();
     this.sql.exec("DELETE FROM messages WHERE id IN (SELECT value FROM json_each(?))", these);
     this.forgetEmpty();
+    if (keepsTitles) return;
     for (const { agent } of workers) {
-      const [left] = this.sql.exec<{ text: string }>("SELECT text FROM messages WHERE agent = ? AND is_work = 1 ORDER BY id DESC LIMIT 1", agent).toArray();
+      const [left] = this.sql.exec<{ text: string }>("SELECT text FROM messages WHERE thread = (SELECT max(id) FROM threads WHERE work_of = ?1) AND agent = ?1 AND is_work = 1 ORDER BY id DESC LIMIT 1", agent).toArray();
       this.sql.exec("UPDATE agents SET doing = ? WHERE id = ?", left?.text ?? "", agent);
       this.sql.exec("UPDATE threads SET title = coalesce((SELECT substr(text, 1, ?) FROM messages WHERE thread = threads.id AND agent = ?2 AND is_work = 1 ORDER BY id DESC LIMIT 1), '') WHERE work_of = ?2", LONGEST_TITLE, agent);
     }

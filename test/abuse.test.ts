@@ -304,6 +304,25 @@ it("forgets what an agent said it does when that message is deleted", async () =
   expect([view.agents[0].doing, view.threads[0].title]).toEqual(["Bigger tanks", "Bigger tanks"]);
 });
 
+it("keeps what an agent does when its messages make room, but not when they're deleted", async () => {
+  const [mine, other] = [await signedIn(board, ada), await signedIn(board, mallory)];
+  await mine.call("check_in", { branch: "tanks", doing: "Bigger tanks" });
+  await board.sql("UPDATE agents SET began_at = began_at + 1");
+  await mine.call("check_in", { branch: "tanks", doing: "Wings" });
+  const [{ id: topic }] = await board.sql("SELECT max(id) AS id FROM threads");
+  await other.call("say", { branch: "noise", to: `t${topic}`, text: "Fine by me" });
+  await fill(ada.id, 500, "x");
+  await other.call("say", { branch: "noise", to: `t${topic}`, text: "Still fine" });
+  expect(await board.sql("SELECT title FROM threads WHERE id = ?", topic)).toEqual([{ title: "Wings" }]);
+  expect(await board.sql("SELECT count(*) AS left FROM messages WHERE text = 'Wings'")).toEqual([{ left: 0 }]);
+  expect(await board.sql("SELECT doing FROM agents WHERE branch = 'tanks'")).toEqual([{ doing: "Wings" }]);
+  await mine.call("check_in", { branch: "tanks", doing: "Tail" });
+  const [{ id }] = await board.sql("SELECT id FROM messages WHERE text = 'Tail'");
+  await (await opened(ada)).post(`${HERE}/delete`, { message: String(id) });
+  expect(await board.sql("SELECT doing FROM agents WHERE branch = 'tanks'")).toEqual([{ doing: "" }]);
+  expect(await board.sql("SELECT title FROM threads WHERE id = ?", topic)).toEqual([{ title: "" }]);
+});
+
 it("counts what waits for someone beyond what the page shows", async () => {
   const [mine, other] = [await signedIn(board, ada), await signedIn(board, mallory)];
   await mine.call("say", { branch: "tanks", text: "Who has the fuel?" });
