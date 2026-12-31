@@ -1,3 +1,5 @@
+import type { Author } from "./names.ts";
+
 type Thread = BoardView["threads"][number];
 
 export type ProjectOverview = {
@@ -26,6 +28,7 @@ export type BoardView = {
     person: number;
     login: string;
     name: string;
+    topic: string;
     isGuest: boolean;
     doing: string;
     at: number;
@@ -35,8 +38,8 @@ export type BoardView = {
     name: string;
     title: string;
     openedAt: number;
-    startedBy: { person: number; name: string };
-    waitsFor: { person: number; name: string }[];
+    startedBy: Author & { person: number };
+    waitsFor: (Author & { person: number })[];
     at: number;
     agents: number[];
     total: number;
@@ -44,6 +47,6 @@ export type BoardView = {
     awaitsYou: boolean;
     askedIn: number | null;
     yourBranches: string[];
-    messages: { id: number; person: number; name: string; text: string; at: number; isWork: boolean; isDone: boolean; isUnread: boolean; canDelete: boolean }[];
+    messages: (Author & { id: number; person: number; text: string; at: number; isWork: boolean; isDone: boolean; isUnread: boolean; canDelete: boolean })[];
   }[];
 };

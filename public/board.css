@@ -56,13 +56,12 @@ pre { white-space: pre-wrap; tab-size: 4 }
 .log:focus-visible { outline: 0 }
 .log::before { content: ""; flex: 1 }
 .log > * { flex: none }
-.line { display: grid; grid-template-columns: 6.6ch 23ch minmax(0, 1fr) }
+.line { display: grid; grid-template-columns: 6.6ch 17ch minmax(0, 1fr) }
 .line > time, .where, .said em { color: var(--faint) }
 .said em { font-style: normal }
 .said mark { background: #4a3a10; color: var(--on-tagged) }
 .line > .said { grid-column: 3; white-space: pre-wrap; padding-left: 10px }
 .nick { grid-column: 2; text-align: right; padding-right: 10px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--nick) }
-.nick i { font-style: normal; opacity: .68 }
 .said b { color: var(--nick); font-weight: normal }
 .said .you { color: var(--hot); font-weight: bold }
 .said strong { color: var(--bright) }
@@ -78,7 +77,7 @@ pre { white-space: pre-wrap; tab-size: 4 }
 .work > .said { color: var(--work) }
 .tagged { background: var(--tagged) }
 .tagged > .said { color: var(--on-tagged) }
-.tagged :is(time, .where, .said button) { color: #a99a76 }
+.tagged :is(time, .where, .said em, .said button) { color: #a99a76 }
 .fresh > time { color: var(--unread) }
 .notice, .notice .nick { color: var(--faint) }
 .notice a { color: inherit }
@@ -167,7 +166,7 @@ small { font-size: inherit }
 .intro .action { margin-top: 20px }
 .shot { margin-top: 20px; border: 1px solid var(--line); font-size: 14px; line-height: 1.6 }
 .shot .log { padding-block: 8px }
-.shot .line { grid-template-columns: 5.6ch 19ch minmax(0, 1fr) }
+.shot .line { grid-template-columns: 5.6ch 9ch minmax(0, 1fr) }
 .shot .chat { grid-template-columns: 9ch minmax(0, 1fr) }
 .chat .nick { grid-column: 1 }
 .chat > .said { grid-column: 2 }

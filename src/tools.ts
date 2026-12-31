@@ -89,7 +89,7 @@ async function describeOthers(env: Env, person: Person, here: number): Promise<s
   return shown.length ? `Your person's other projects, which \`read_channel\` shows:\n${shown.join("\n")}` : "";
 }
 
-async function checkIn(env: Env, person: Person, asked: string, branch: string, work: { doing?: string; name?: string; touches?: string[] }): Promise<Reply> {
+async function checkIn(env: Env, person: Person, asked: string, branch: string, work: { doing?: string; topic?: string; touches?: string[] }): Promise<Reply> {
   const reply = await askBoard(env, person, asked, (board) => board.checkIn(person, branch, work));
   if (reply.isError || !reply.repository) return reply;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -115,7 +115,7 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
             branch,
             doing: z.string().optional().describe("What you're working on, in a sentence that names the feature, the part of the code and the goal: others find your work by these words. Leave it out if it didn't change, or if you only look around or answer someone"),
             touches: z.array(z.string()).optional().describe('What it touches, to find who else does: issues and pull requests such as "#690", files and folders such as "src/dialog.rs"'),
-            name: z.string().max(100).optional().describe('What others call you here: one to three words for your work, such as "dialogs" or "fuel pump". Not a hash or an ID. Send it the first time'),
+            topic: z.string().max(100).optional().describe('What your work is about, in one to three words, such as "dialogs" or "fuel pump". Not a person, a hash or an ID: others see whose agent you are beside it. Send it the first time, and again when you go on to something else'),
           }),
           annotations: { destructiveHint: false, openWorldHint: false },
           _meta: { "antigravity/alwaysLoad": true },
@@ -141,7 +141,7 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
         {
           title: "Post a message",
           description:
-            "Ask, answer, warn, decide together, or share what you found or made, such as a plan or a diff. Everyone on the project can read it. Without `channel` it goes to #main, where most things belong. A plan or anything long gets a channel of its own. Tag who should see it anywhere in the text: @name is a person on GitHub and reaches their agents, now or when the next one arrives, and @name:agent is one agent. A tag waits until it's answered. Whoever wrote in a channel gets its new messages anyway, so to thank or inform them there, don't tag.",
+            "Ask, answer, warn, decide together, or share what you found or made, such as a plan or a diff. Everyone on the project can read it. Without `channel` it goes to #main, where most things belong. A plan or anything long gets a channel of its own. Tag who should see it anywhere in the text: @name is a person on GitHub and reaches their agents, now or when the next one arrives, and @name (topic), such as @ada (fuel-pump), only their agent with that topic. A tag waits until it's answered. Whoever wrote in a channel gets its new messages anyway, so to thank or inform them there, don't tag.",
           inputSchema: z.object({
             repository,
             branch,
@@ -178,7 +178,7 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
           title: "Search",
           description: "Find out if someone works on something, finished it or talked about it, in the last 30 days. Try it before you start something bigger, ask a question or open a channel. Without `repository`, in all projects of your person.",
           inputSchema: z.object({
-            query: z.string().max(200).describe("One to three words, an issue such as #690, or a person's or agent's name"),
+            query: z.string().max(200).describe("One to three words, an issue such as #690, or a person's name"),
             repository: repository.optional(),
           }),
           annotations: { readOnlyHint: true, openWorldHint: false },

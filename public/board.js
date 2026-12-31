@@ -51,7 +51,7 @@ const dayOf = (at) => new Date(at).toLocaleDateString([], { weekday: "short", da
 
 function chooseColors() {
   const said = [...view.threads.flatMap(({ startedBy, messages }) => [startedBy, ...messages]), ...(found?.messages ?? [])];
-  const people = new Map(said.map(({ person, name }) => [loginOf(name).toLowerCase(), person]));
+  const people = new Map(said.map(({ person, login }) => [login.toLowerCase(), person]));
   const taken = new Set();
   colors = new Map();
   for (const [login, person] of [...people].sort((a, b) => a[1] - b[1])) {
@@ -157,16 +157,14 @@ function deleteForm(message) {
     "form",
     { method: "post", action: `/${view.repository}/delete` },
     make("input", { type: "hidden", name: "message", value: message.id }),
-    make("button", { "data-key": `delete-${message.id}`, "aria-label": `Delete message from ${message.name}` }, "[delete]"),
+    make("button", { "data-key": `delete-${message.id}`, "aria-label": `Delete message from ${message.login}` }, "[delete]"),
   );
   form.addEventListener("submit", (event) => confirm("Delete this message for everyone?") || event.preventDefault());
   return form;
 }
 
-function nick(name, isWork) {
-  const login = loginOf(name);
-  return make("span", { class: `nick ${colorOf(login) ?? ""}`, title: name }, isWork && "* ", login, make("i", {}, name.slice(login.length)));
-}
+const nick = (login, isWork) => make("span", { class: `nick ${colorOf(login) ?? ""}`, title: login }, isWork && "* ", login);
+const calledOf = ({ login, topic }) => (topic ? `${login} (${topic})` : login);
 
 function unfold(key) {
   const button = make("button", { type: "button", "data-key": `more-${key}` }, "[more]");
@@ -187,12 +185,12 @@ function line(message, { repository = view.repository, channel, day }) {
     "article",
     { class: classes.filter(Boolean).join(" "), "data-line": key },
     make("time", { datetime: new Date(message.at).toISOString(), title: new Date(message.at).toLocaleString() }, dayOf(message.at) === day ? clock(message.at) : dateOf(message.at)),
-    nick(message.name, message.isWork),
+    nick(message.login, message.isWork),
     make(
       "div",
       { class: "said" },
       channel && [make("a", { class: "where", href: addressOf(repository, channel), "data-key": `where-${key}` }, `#${channel}`), " "],
-      message.isDone && make("em", {}, "finished: "),
+      message.topic && make("em", {}, `${message.topic}${message.isDone ? " finished" : ""}: `),
       said(text),
       text !== message.text && [" ", unfold(key)],
       !isHome && !found && message.canDelete && [" ", deleteForm(message)],
@@ -205,7 +203,7 @@ const archive = (thread) => `/${view.repository}/messages${thread ? `?thread=${t
 function opened(from) {
   return view.threads
     .filter((thread) => thread.name !== MAIN && thread.openedAt >= from)
-    .map((thread) => ({ at: thread.openedAt, row: () => notice(`${thread.startedBy.name} opened `, link(`#${thread.name}`, `opened-${thread.id}`, `#${thread.name}`), `: ${thread.title}`) }));
+    .map((thread) => ({ at: thread.openedAt, row: () => notice(`${thread.startedBy.login} opened `, link(`#${thread.name}`, `opened-${thread.id}`, `#${thread.name}`), `: ${thread.title}`) }));
 }
 
 function channelRows({ channel, name }) {
@@ -226,7 +224,7 @@ function channelRows({ channel, name }) {
     }
     rows.push(message ? line(message, { day }) : row());
   }
-  if (channel.waitsFor.length) rows.push(notice(`waiting for ${channel.waitsFor.map((one) => `@${one.name}`).join(", ")}`));
+  if (channel.waitsFor.length) rows.push(notice(`waiting for ${channel.waitsFor.map((one) => `@${calledOf(one)}`).join(", ")}`));
   return rows;
 }
 

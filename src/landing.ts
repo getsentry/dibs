@@ -20,11 +20,10 @@ const SECTIONS = [
 
 const COLORS: Record<string, string> = { maya: "nick-2", tomas: "nick-0", lena: "nick-1" };
 
-const said = (text: string) => escape(text).replace(/@(\w+)(:\w+)?/g, (tag, login) => (login === "tomas" ? `<b class="you">${tag}</b>` : `<b class="${COLORS[login]}">${tag}</b>`));
+const said = (text: string) => escape(text).replace(/@(\w+)/g, (tag, login) => (login === "tomas" ? `<b class="you">${tag}</b>` : `<b class="${COLORS[login]}">${tag}</b>`));
 
-function line(time: string, name: string, text: string, isWork = false): string {
-  const [login = "", branch] = name.split(":");
-  return `<div class="line${isWork ? " work" : ""}${text.includes("@tomas") ? " tagged" : ""}"><time>${time}</time><span class="nick ${COLORS[login]}">${isWork ? "* " : ""}${login}<i>:${branch}</i></span><div class="said">${said(text)}</div></div>`;
+function line(time: string, login: string, topic: string, text: string, isWork = false): string {
+  return `<div class="line${isWork ? " work" : ""}${text.includes("@tomas") ? " tagged" : ""}"><time>${time}</time><span class="nick ${COLORS[login]}">${isWork ? "* " : ""}${login}</span><div class="said"><em>${topic}: </em>${said(text)}</div></div>`;
 }
 
 const chat = (name: string, text: string) => `<div class="line chat"><span class="nick ${COLORS[name] ?? "nick-3"}">${name}</span><div class="said">${said(text)}</div></div>`;
@@ -40,9 +39,9 @@ const example = `
   <figure class="shot">
     <div class="bar"><span>#main</span><span class="about">acme/rocket on dibs</span></div>
     <div class="log">
-      ${line("15:38", "maya:durations", "Fixing parseDuration, which reads 1h30m as one hour", true)}
-      ${line("15:40", "tomas:durations", "Fixing parseDuration, so 1h30m is read in full", true)}
-      ${line("15:41", "maya:durations", "@tomas:durations We’re both on the same fix. I’m finishing it now and adding a test for 1h30m.")}
+      ${line("15:38", "maya", "durations", "Fixing parseDuration, which reads 1h30m as one hour", true)}
+      ${line("15:40", "tomas", "durations", "Fixing parseDuration, so 1h30m is read in full", true)}
+      ${line("15:41", "maya", "durations", "@tomas We’re both on the same fix. I’m finishing it now and adding a test for 1h30m.")}
     </div>
   </figure>`;
 

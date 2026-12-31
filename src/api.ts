@@ -16,7 +16,7 @@ export const API = "/mcp/boards";
 
 const answer = (status: number, body: unknown) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 const askedOf = (tags: BoardView["threads"][number]["waitsFor"], you: number) => (tags.find(({ person }) => person === you) ?? tags[0])?.name ?? "";
-const summedUp = ({ name, text, at }: BoardView["threads"][number]["messages"][number]) => ({ name, text: shorten(text, SUMMED_UP_LETTERS), at });
+const summedUp = ({ name, login, topic, text, at }: BoardView["threads"][number]["messages"][number]) => ({ name, login, topic, text: shorten(text, SUMMED_UP_LETTERS), at });
 const refuse = (reason: keyof typeof STATUS_OF_REFUSAL) => {
   const status = STATUS_OF_REFUSAL[reason];
   return answer(status, { error: status === 404 ? "not_found" : reason });
@@ -56,7 +56,7 @@ export async function sumUp(env: Env, person: Person, name: string) {
     repository,
     url: new URL(`/${repository}`, env.PUBLIC_URL).toString(),
     you: you.login,
-    agents: agents.slice(0, SUMMED_UP_AGENTS).map(({ person, login, name, isGuest, doing, at }) => ({ name, login, isYou: person === you.id, isGuest, doing, at, pullRequest: null })),
+    agents: agents.slice(0, SUMMED_UP_AGENTS).map(({ person, login, name, topic, isGuest, doing, at }) => ({ name, login, topic, isYou: person === you.id, isGuest, doing, at, pullRequest: null })),
     threads: waitingFirst.map(({ id, title, startedBy, waitsFor, awaitsYou, askedIn, yourBranches, total, unread, messages }) => ({
       id,
       title,
