@@ -128,12 +128,12 @@ it("moves what agents did from topics of their own to #main, once, and names the
   boardIn(database);
   boardIn(database);
   expect(database.exec("SELECT threads.name, messages.name AS said_by FROM threads JOIN messages ON messages.thread = threads.id ORDER BY messages.id").toArray()).toEqual([
-    { name: "main", said_by: "lovelace:tanks" },
-    { name: "who-takes-the-pump", said_by: "ada:fuel-pump" },
-    { name: "who-takes-the-pump-2", said_by: "ada:fuel-pump" },
-    { name: "paint-please", said_by: "ada:fuel-pump" },
-    { name: "move-the-conversation-page-onto-the-new", said_by: "ada:fuel-pump" },
-    { name: "move-the-conversation-page-onto-the-2", said_by: "ada:fuel-pump" },
+    { name: "main", said_by: "lovelace:42c8656" },
+    { name: "who-takes-the-pump", said_by: "ada:x/fuel-pump" },
+    { name: "who-takes-the-pump-2", said_by: "ada:x/fuel-pump" },
+    { name: "paint-please", said_by: "ada:x/fuel-pump" },
+    { name: "move-the-conversation-page-onto-the-new", said_by: "ada:x/fuel-pump" },
+    { name: "move-the-conversation-page-onto-the-2", said_by: "ada:x/fuel-pump" },
   ]);
   expect(database.exec("SELECT thread FROM members ORDER BY thread").toArray()).toEqual([2, 3, 4, 5, 6].map((thread) => ({ thread })));
   expect(database.exec("SELECT id, titled_by FROM threads WHERE name = 'who-takes-the-pump' OR name = 'paint-please' ORDER BY id").toArray()).toEqual([{ id: 2, titled_by: 1 }, { id: 4, titled_by: 0 }]);
@@ -153,4 +153,20 @@ it("keeps a topic's title when its first message has to make room", async () => 
   for (let i = 0; i < 3; i++) database.exec("INSERT INTO messages (thread, agent, person, name, text, at) VALUES (1, 1, 1, 'ada:x', ?, ?)", "y".repeat(200_000), Date.now());
   await board.alarm();
   expect(database.exec("SELECT title FROM threads").one()).toEqual({ title: "Plan for the pump" });
+});
+
+it("puts agents whose topic was never a channel in #main, once", async () => {
+  const database = new MemoryDatabase();
+  boardIn(database);
+  const now = Date.now();
+  database.exec("INSERT INTO threads (name, title, last_at) VALUES ('fuel', 'Fuel', ?)", now);
+  for (const [id, name] of [[1, "ada:tanks"], [2, "ada:wings"], [3, "ada:fuel"], [4, "bob:tanks"]] as const)
+    database.exec("INSERT INTO agents (id, person, login, branch, name, called_at, arrived_after) VALUES (?, ?, ?, ?, ?, ?, 0)", id, name.startsWith("ada") ? 1 : 2, name.split(":")[0]!, `x/${id}`, name, now);
+  const names = () => database.exec("SELECT name FROM agents ORDER BY id").toArray().map(({ name }) => name);
+  boardIn(database);
+  const moved = names();
+  expect([...moved.slice(0, 2)].sort()).toEqual(["ada:", "ada:~2"]);
+  expect(moved.slice(2)).toEqual(["ada:fuel", "bob:"]);
+  boardIn(database);
+  expect(names()).toEqual(moved);
 });

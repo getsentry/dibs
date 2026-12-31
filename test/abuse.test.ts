@@ -150,8 +150,8 @@ it("spreads long messages over several calls, and loses none", async () => {
   const seen: string[] = [];
   for (let i = 0; i < 4; i++) {
     const [news = ""] = (await mine.call("check_in", { branch: "tanks" })).text.split("\n\nSaid in");
-    expect(news.length).toBeLessThan(13_000);
-    seen.push(...(news.match(/(?<=:tanks )part-\d/g) ?? []));
+    expect(news.length).toBeLessThan(14_000);
+    seen.push(...(news.match(/(?<=\n  \| \S+:tanks )part-\d/g) ?? []));
   }
   expect(seen).toEqual(Array.from({ length: 8 }, (_, i) => `part-${i}`));
 });
@@ -377,7 +377,7 @@ it("shuts out the guests of someone who's blocked, and says who's a guest", asyn
   const theirs = await signedIn(board, guest);
   await theirs.call("post_message", { branch: "visit", text: "hello" });
   const { text } = await (await signedIn(board, ada)).call("read_channel");
-  expect(text).toContain(`#visit, ${guest.login} (guest)`);
+  expect(text).toContain(` ${guest.login} (guest), just now:`);
   const admins = new Browser(board, admin);
   await admins.openGuests();
   await admins.post(`${HERE}/guests`, { block: mallory.login });

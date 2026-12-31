@@ -325,7 +325,7 @@ it("shows every thread, also beside a busy one, and who follows it", async () =>
   const view = (await (await get(browser, "/acme/rocket/board.json")).json()) as any;
   expect(view.threads.map((thread: any) => [thread.messages.length, thread.total]).sort()).toEqual([[1, 1], [1, 1], [20, 401]]);
   const quiet = view.threads.find((thread: any) => thread.title === "Quiet thread");
-  expect(quiet.agents).toContain(view.agents.find((other: any) => other.name.endsWith(":one")).id);
+  expect(quiet.agents).toContain(view.agents.find((other: any) => other.login === `bob-${next}`).id);
 });
 
 it("keeps open pages from using up the limit of sign-ins", async () => {
@@ -386,6 +386,8 @@ it("marks what an agent does, and what a person's agents haven't read", async ()
   expect(await messages("main")).toEqual([["Bigger tanks", true, false, false]]);
   expect(await messages("fuel")).toEqual([["Which fuel?", false, false, false], ["Leave room", false, false, true]]);
   await mine.call("check_out", { branch: "tanks", result: "On main" });
-  expect(await messages("main")).toEqual([["Bigger tanks", true, false, false], ["On main", true, true, false]]);
-  expect(await messages("fuel")).toEqual([["Which fuel?", false, false, false], ["Leave room", false, false, false]]);
+  expect(await messages("main")).toEqual([["Bigger tanks", true, false, false]]);
+  expect(await messages("fuel")).toEqual([["Which fuel?", false, false, false], ["Leave room", false, false, false], ["On main", true, true, false]]);
+  await other.call("check_in", { branch: "engine", channel: "fuel", doing: "The engine" });
+  expect((await messages("fuel")).at(-1)).toEqual(["The engine", true, false, false]);
 });

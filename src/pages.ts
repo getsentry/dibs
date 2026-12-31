@@ -103,7 +103,7 @@ export function messagesPage({ login, repository, messages, hasOlder }: { login:
   const only = thread === undefined ? "" : `thread=${thread}&amp;`;
   const rows = messages.map(
     (message) =>
-      `<li><div><a href="${here}?thread=${message.thread}">#${escape(message.channel)}</a> <strong>${escape(message.login)}</strong> <small>${message.topic && message.channel === MAIN ? `${escape(message.topic)}, ` : ""}${new Date(message.at).toISOString().slice(0, 16).replace("T", " ")} UTC</small></div>
+      `<li><div><a href="${here}?thread=${message.thread}">#${escape(message.channel)}</a> <strong>${escape(message.login)}</strong> <small>${new Date(message.at).toISOString().slice(0, 16).replace("T", " ")} UTC</small></div>
        ${message.canDelete ? `<form method="post" action="/${escape(repository)}/delete"><input type="hidden" name="list" value="1"><input type="hidden" name="message" value="${message.id}"><button class="other" aria-label="Delete message from ${escape(message.login)}">Delete</button></form>` : ""}
        <div class="said">${escape(message.text)}</div></li>`,
   );

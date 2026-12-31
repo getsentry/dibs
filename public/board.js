@@ -180,7 +180,6 @@ function line(message, { repository = view.repository, channel, day }) {
   const key = `${repository}-${message.id}`;
   const text = unfolded.has(key) ? message.text : cut(message.text);
   const classes = ["line", message.isWork && "work", !message.isWork && isTagged(message.text) && message.person !== view.you.id && "tagged", message.isUnread && "fresh"];
-  const isInMain = channel ? channel === MAIN : isHome || place().name === MAIN;
   return make(
     "article",
     { class: classes.filter(Boolean).join(" "), "data-line": key },
@@ -190,7 +189,7 @@ function line(message, { repository = view.repository, channel, day }) {
       "div",
       { class: "said" },
       channel && [make("a", { class: "where", href: addressOf(repository, channel), "data-key": `where-${key}` }, `#${channel}`), " "],
-      isInMain && message.topic && make("em", {}, `${message.topic}${message.isDone ? " finished" : ""}: `),
+      message.isDone && make("em", {}, "finished: "),
       said(text),
       text !== message.text && [" ", unfold(key)],
       !isHome && !found && message.canDelete && [" ", deleteForm(message)],

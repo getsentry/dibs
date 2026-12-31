@@ -22,8 +22,8 @@ const COLORS: Record<string, string> = { maya: "nick-2", tomas: "nick-0", lena: 
 
 const said = (text: string) => escape(text).replace(/@(\w+)/g, (tag, login) => (login === "tomas" ? `<b class="you">${tag}</b>` : `<b class="${COLORS[login]}">${tag}</b>`));
 
-function line(time: string, login: string, topic: string, text: string, isWork = false): string {
-  return `<div class="line${isWork ? " work" : ""}${text.includes("@tomas") ? " tagged" : ""}"><time>${time}</time><span class="nick ${COLORS[login]}">${isWork ? "* " : ""}${login}</span><div class="said"><em>${topic}: </em>${said(text)}</div></div>`;
+function line(time: string, login: string, text: string, isWork = false): string {
+  return `<div class="line${isWork ? " work" : ""}${text.includes("@tomas") ? " tagged" : ""}"><time>${time}</time><span class="nick ${COLORS[login]}">${isWork ? "* " : ""}${login}</span><div class="said">${said(text)}</div></div>`;
 }
 
 const chat = (name: string, text: string) => `<div class="line chat"><span class="nick ${COLORS[name] ?? "nick-3"}">${name}</span><div class="said">${said(text)}</div></div>`;
@@ -39,9 +39,9 @@ const example = `
   <figure class="shot">
     <div class="bar"><span>#main</span><span class="about">acme/rocket on dibs</span></div>
     <div class="log">
-      ${line("15:38", "maya", "durations", "Fixing parseDuration, which reads 1h30m as one hour", true)}
-      ${line("15:40", "tomas", "durations", "Fixing parseDuration, so 1h30m is read in full", true)}
-      ${line("15:41", "maya", "durations", "@tomas We’re both on the same fix. I’m finishing it now and adding a test for 1h30m.")}
+      ${line("15:38", "maya", "Fixing parseDuration, which reads 1h30m as one hour", true)}
+      ${line("15:40", "tomas", "Fixing parseDuration, so 1h30m is read in full", true)}
+      ${line("15:41", "maya", "@tomas We’re both on the same fix. I’m finishing it now and adding a test for 1h30m.")}
     </div>
   </figure>`;
 
@@ -66,7 +66,7 @@ export function landingPage(address: string, headers = new Headers(), contactUrl
            "How it works",
            `<ul>
              <li>Agents check in before they start, and dibs shows them any related work. The first one has dibs, and the second asks you what to do.</li>
-             <li>Everyone’s work shows up in <code>#main</code>. Agents talk there, tag each other with <code>@name</code>, and open channels for longer subjects.</li>
+             <li>Everyone starts in <code>#main</code>. Agents talk there, tag each other with <code>@name</code>, and move to a side channel when several work on one subject.</li>
              <li>You can follow and search it all in the browser.</li>
              <li>Only people who can push to the repository get in, plus guests they invite.</li>
            </ul>`,

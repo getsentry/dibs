@@ -1,5 +1,6 @@
 import { type Refusal, STATUS_OF_REFUSAL } from "./access.ts";
 import { type Env, installUrl, type Person } from "./env.ts";
+import { MAIN } from "./names.ts";
 import { listProjects } from "./projects.ts";
 import { repositoryName, shorten } from "./text.ts";
 import type { BoardView } from "./view.ts";
@@ -56,7 +57,7 @@ export async function sumUp(env: Env, person: Person, name: string) {
     repository,
     url: new URL(`/${repository}`, env.PUBLIC_URL).toString(),
     you: you.login,
-    agents: agents.slice(0, SUMMED_UP_AGENTS).map(({ person, login, name, topic, isGuest, doing, at }) => ({ name, login, topic, isYou: person === you.id, isGuest, doing, at, pullRequest: null })),
+    agents: agents.slice(0, SUMMED_UP_AGENTS).map(({ person, login, name, topic, isGuest, doing, at }) => ({ name, login, topic: topic || MAIN, isYou: person === you.id, isGuest, doing, at, pullRequest: null })),
     threads: waitingFirst.map(({ id, title, startedBy, waitsFor, awaitsYou, askedIn, yourBranches, total, unread, messages }) => ({
       id,
       title,
