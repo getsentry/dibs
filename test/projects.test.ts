@@ -249,6 +249,22 @@ it("looks at all of a person's projects at once, and says where they're asked fo
   expect((await adas.call("read_channel", { repository: undefined })).text).not.toContain("diary");
 });
 
+it("gives an agent without a branch its inbox from each project it checked in to, and adds it to no other", async () => {
+  const cy = board.github.account(++next, `cy-${next}`, true);
+  const [adas, cys] = [await signedIn(board, ada), await signedIn(board, cy)];
+  for (const repository of ["acme/comet", "acme/rocket"]) {
+    await adas.call("check_in", { repository, branch: "space/launch" });
+    await cys.call("post_message", { repository, branch: "tanks", text: `@${ada.login} is the launch of ${repository} today?` });
+  }
+  const look = async (args: Record<string, unknown> = {}) => (await adas.call("read_channel", { repository: undefined, branch: "space/launch", ...args })).text;
+  const first = await look();
+  for (const repository of ["acme/comet", "acme/rocket"]) expect(first).toMatch(new RegExp(`${repository}\\nYour inbox:[^]*is the launch of ${repository} today`));
+  expect(await look()).not.toContain("Your inbox:");
+  expect((await adas.call("search", { repository: undefined, branch: "space/launch", query: "zeppelin" })).text).toMatch(/^Nothing about "zeppelin" in your projects/);
+  await look({ branch: "space/other" });
+  for (const id of [42, 43]) expect(await board.sqlOf("Board", id, "SELECT branch FROM agents WHERE branch = 'space/other'")).toEqual([]);
+});
+
 it("says which projects it couldn't check, instead of that there's nothing", async () => {
   const { call } = await signedIn(board, ada);
   await call("check_in", { repository: "acme/rocket", branch: "tanks", doing: "Bigger tanks" });

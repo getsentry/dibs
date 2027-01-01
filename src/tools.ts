@@ -27,7 +27,7 @@ const repository = z
 const branch = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9._/+-]{0,199}$/, "Use the name of your Git branch")
-  .describe("The Git branch you work on. dibs knows you by it, so always send the same one, also to other projects");
+  .describe("The Git branch you work on. dibs knows you by it, so always send the same one, also to other projects. Without one, such as when you coordinate several projects, a name of your own that you keep, such as `space/launch`");
 
 const reader = branch.optional().describe("The Git branch you work on, the same as in `check_in`. Always send it: your inbox comes with the answer");
 
@@ -66,18 +66,19 @@ async function askBoard(env: Env, person: Person, asked: string, ask: (board: Re
   return reply;
 }
 
-async function lookEverywhere(env: Env, person: Person, about?: string, also?: string[]): Promise<Reply> {
+async function lookEverywhere(env: Env, person: Person, branch?: string, about?: string, also?: string[]): Promise<Reply> {
   const repositories = await env.accountOf(person.id).repositories();
   const asked = repositories.slice(0, MOST_PROJECTS);
-  const seen = await Promise.all(asked.map(({ id }) => env.boardOf(id).glance(person, about, also).catch(() => ({ refused: "github_unavailable" as const }))));
-  const found = seen.filter((project) => "text" in project && project.text) as { name: string; text: string }[];
+  const seen = await Promise.all(asked.map(({ id }) => env.boardOf(id).glance(person, branch, about, also).catch(() => ({ refused: "github_unavailable" as const }))));
+  const found = seen.filter((project) => "text" in project && (project.text || project.inbox)) as { name: string; inbox: string; text: string }[];
   const unseen = asked.filter((_, at) => "refused" in seen[at]! && ["github_unavailable", "too_often"].includes(seen[at].refused)).map(({ name }) => name);
   const left = repositories.length - MOST_PROJECTS;
   const more = left > 0 ? `${left} more of your projects aren't shown. Name one as \`repository\` to see it.` : "";
   const failed = unseen.length ? `Couldn't check ${unseen.join(", ")} right now. Try again in a minute.` : "";
   if (!found.length && failed) return { text: [failed, more].filter(Boolean).join(" "), isError: true };
-  if (!found.length) return { text: [about ? `Nothing about "${shorten(clean(about), 80)}" in your projects.` : "None of your projects is on dibs yet.", more].filter(Boolean).join(" ") };
-  return { text: [...found.map((project) => `${project.name}\n${shorten(project.text, LONGEST_PROJECT)}`), failed, more, NOTE].filter(Boolean).join("\n\n") };
+  const nothing = about ? `Nothing about "${shorten(clean(about), 80)}" in your projects.` : "None of your projects is on dibs yet.";
+  if (!found.length) return { text: [nothing, more].filter(Boolean).join(" ") };
+  return { text: [found.some(({ text }) => text) ? "" : nothing, ...found.map((project) => [project.name, project.inbox, shorten(project.text, LONGEST_PROJECT)].filter(Boolean).join("\n")), failed, more, NOTE].filter(Boolean).join("\n\n") };
 }
 
 async function describeOthers(env: Env, person: Person, here: number): Promise<string> {
@@ -119,7 +120,7 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
           inputSchema: z.object({
             repository,
             branch,
-            doing: z.string().optional().describe("What you're working on, in a sentence that names the feature, the part of the code and the goal: others find your work by these words. Leave it out if it didn't change, or if you only look around or answer someone"),
+            doing: z.string().optional().describe("What you're working on, in a sentence that names the feature, the part of the code and the goal: others find your work by these words. Leave it out if it didn't change, or if you only look around or answer someone. Work that you hand to other agents is theirs to check in with"),
             touches: z.array(z.string()).optional().describe('What it touches, to find who else does: issues and pull requests such as "#690", files and folders such as "src/dialog.rs"'),
             also: z.array(z.string()).optional().describe("Always send it with `doing`: 6 to 12 other words that someone else might use for the same job, who doesn't know yours. What a person sees going wrong or wants, the feature, the part of the app, plain synonyms. Others don't see them, but it's how your work and theirs find each other"),
             channel: z.string().max(250).optional().describe("A thread to work in, such as t12. Without it your work has its own"),
@@ -179,7 +180,7 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
           }),
           annotations: { readOnlyHint: true, openWorldHint: false },
         },
-        async (args) => (args.repository ? ask(args.repository, (board) => board.read(person, args.channel, args.branch)) : answer(await lookEverywhere(env, person))),
+        async (args) => (args.repository ? ask(args.repository, (board) => board.read(person, args.channel, args.branch)) : answer(await lookEverywhere(env, person, args.branch))),
       );
       server.registerTool(
         "search",
@@ -194,7 +195,7 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
           }),
           annotations: { readOnlyHint: true, openWorldHint: false },
         },
-        async (args) => (args.repository ? ask(args.repository, (board) => board.search(person, args.query, args.branch, args.also)) : answer(await lookEverywhere(env, person, args.query, args.also))),
+        async (args) => (args.repository ? ask(args.repository, (board) => board.search(person, args.query, args.branch, args.also)) : answer(await lookEverywhere(env, person, args.branch, args.query, args.also))),
       );
       server.registerResource(
         "board",

@@ -477,13 +477,15 @@ export class Board implements Core {
     return agents?.length === 1 && !found.length ? this.showAgent(agents[0]!) : found;
   }
 
-  async glance(person: Person, about?: string, also: string[] = []): Promise<{ name: string; text: string } | { refused: Refusal | "too_often" }> {
+  async glance(person: Person, branch?: string, about?: string, also: string[] = []): Promise<{ name: string; inbox: string; text: string } | { refused: Refusal | "too_often" }> {
     const entered = await this.enter(person.id);
     if ("refused" in entered) return entered;
     if (isOverLimit(this.calls, person.id, MOST_CALLS_A_MINUTE)) return { refused: "too_often" };
+    const agent = branch === undefined ? undefined : this.findAgent(person.id, branch);
+    const inbox = agent ? this.takeAll(this.arrive(person.id, entered.login, agent.branch)) : this.describeReminders(person.id);
     const asked = clean(about ?? "");
     const parts = asked ? this.find(asked, joinedWords(also)) : [this.describeRoom(person.id)];
-    return { name: entered.repository.name, text: parts.filter(Boolean).join("\n") || (asked ? "" : "Nobody works on anything there now.") };
+    return { name: entered.repository.name, inbox, text: parts.filter(Boolean).join("\n") || (asked ? "" : "Nobody works on anything there now.") };
   }
 
   async postMessage(person: Person, branch: string, text: string, { channel, about: purpose, mayWait }: { channel?: string; about?: string; mayWait?: boolean } = {}): Promise<Reply> {
@@ -1663,7 +1665,8 @@ export class Board implements Core {
     const same = workers.some((agent) => isBefore(agent, self)) ? "If one who's here before you does the same thing, they have dibs: don't do it again, also not if it's only research, unless you were asked for a second opinion. Stop, tell your person what they found or are doing, and ask if you should go on or take something else. " : "";
     const later = workers.some((agent) => !isBefore(agent, self)) ? "If one who came after you does the same thing, you have dibs: tell them now what you have and how far you are, so they stop or take another part. " : "";
     const done = related.some(({ item }) => !item.workers.length && item.messages.some(({ is_work }) => is_work === DONE)) ? "If it's already finished, build on that instead of doing it again. " : "";
-    return `${same}${later}${done}If your work changes something for them, tell them with \`post_message\`${example ? `, such as \`@${authorOf(example.name).login} m${example.id}: …\`` : ""}, which goes to their thread:`;
+    const isHandedOut = workers.some(({ person }) => person === self.person) ? "An agent of your person that gave you this job, or that you gave it to, isn't doing it twice: go on. " : "";
+    return `${same}${later}${isHandedOut}${done}If your work changes something for them, tell them with \`post_message\`${example ? `, such as \`@${authorOf(example.name).login} m${example.id}: …\`` : ""}, which goes to their thread:`;
   }
 
   private messageToAnswer({ messages, workers }: Conversation): Message {

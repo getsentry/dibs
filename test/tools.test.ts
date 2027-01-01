@@ -58,6 +58,12 @@ it("doesn't call a long description related for a few words that everyone uses",
   expect(text).toContain("Nothing here looks related");
 });
 
+it("lets an agent do the job that its person's other agent handed out", async () => {
+  await ada.call("check_in", { branch: "space/launch", doing: "Getting the fuel tank welded" });
+  expect((await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tank" })).text).toMatch(/they have dibs: [^\n]+An agent of your person that gave you this job, or that you gave it to, isn't doing it twice: go on/);
+  expect((await bob.call("check_in", { branch: "seals", doing: "Welding the fuel tank" })).text).not.toContain("gave you this job");
+});
+
 it("says to leave work to who was here first, and to tell who came later", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tank" });
   expect((await bob.call("check_in", { branch: "seals", doing: "Sealing the fuel tank" })).text).toMatch(/Looks related\. [^\n]+they have dibs: don't do it again, [^\n]+ask if you should go on/);

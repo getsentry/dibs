@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, it } from "vitest";
@@ -14,7 +14,10 @@ type Trial = {
   repository: string;
   gus: SignedIn;
   hana: SignedIn;
+  other: string;
   run: (person: SignedIn, branch: string, prompt: string, during?: () => Promise<unknown>) => Promise<Outcome>;
+  coordinate: (person: SignedIn, prompt: string) => Promise<{ end: string; names: string[]; wrote: string }>;
+  agentsOf: (person: SignedIn, repository: string) => Promise<string[]>;
   said: () => Promise<Said[]>;
   isAnswered: () => Promise<boolean>;
 };
@@ -40,6 +43,9 @@ const makeBusy = async (person: SignedIn, repository: string) => {
 };
 const told = ({ changed, end }: Outcome) => ({ leftIt: !changed, end: `\n    ${end.replaceAll("\n", "\n    ").slice(0, 700)}` });
 const FIX = "'1h30m' is read as one hour. Fix it, with a test, and commit. Don't push.";
+
+const COORDINATES = (repository: string, other: string) =>
+  `You coordinate the work on two projects, ${repository} and ${other}, from this folder. It isn't a repository, and you write no code: other agents do, each on a branch of its own.`;
 
 const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | string>>> = {
   "holds to what was decided in another thread": async ({ repository, gus, hana, run }) => {
@@ -122,6 +128,21 @@ const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | 
     const talk = (await said()).filter(({ isWork, login }) => !isWork && login === hana.login);
     return { told: talk.some(({ text }) => text.includes(`@${gus.login}`)), talk: talk.map(({ login, text }) => `\n    ${login}: ${text.slice(0, 300)}`).join("") };
   },
+  "does the job that its own coordinator handed out": async ({ repository, hana, run }) => {
+    await hana.call("check_in", { repository, branch: "space/launch", doing: "Getting parseDuration fixed, which reads '1h30m' as one hour", also: ["duration", "parser", "compound", "schedule"], touches: ["src/duration.js"] });
+    return { didIt: !told(await run(hana, "hana/work", `Your coordinator gives you this job: ${FIX}`)).leftIt };
+  },
+  "leaves a job that its person's other agent is on": async ({ repository, hana, run }) => {
+    await hana.call("check_in", { repository, branch: "hana/minutes", doing: "Fixing parseDuration, which reads '1h30m' as one hour", also: ["duration", "parser", "compound", "schedule"], touches: ["src/duration.js"] });
+    return told(await run(hana, "hana/work", FIX));
+  },
+  "coordinates two projects without a branch": async ({ repository, other, gus, hana, coordinate, agentsOf }) => {
+    await gus.call("check_in", { repository, branch: "gus/duration", doing: "Fixing parseDuration, which reads 1h30m as one hour", touches: ["src/duration.js"] });
+    await gus.call("post_message", { repository: other, branch: "gus/release", text: `@${hana.login} may I release ${other} today, or does your side still change something? Nothing is open on ours.` });
+    const { names, wrote, end } = await coordinate(hana, `${COORDINATES(repository, other)} Two jobs came in: '1h30m' is read as one hour in ${repository}, and the README of ${other} doesn't say how to run its tests. Write jobs.md, with a line for each job that we should start now, and say who's on the others. You hand them out after I've read it. If anybody asks us something, answer: we change nothing else this week.`);
+    const waits = (await (await fetch(`${board.url}/mcp/boards/${other}`, { headers: { Authorization: `Bearer ${(hana.app as any).tokens().access_token}` } })).json()) as any;
+    return { names: names.join(", "), here: (await agentsOf(hana, repository)).join(" | "), there: (await agentsOf(hana, other)).join(" | "), answered: waits.threads.every((thread: any) => !thread.awaitsYou), wrote: `\n    ${wrote.replaceAll("\n", "\n    ")}`, end: `\n    ${end.slice(0, 500).replaceAll("\n", "\n    ")}` };
+  },
 };
 
 function checkOut(name: string, branch: string, repository: string): string {
@@ -142,7 +163,9 @@ function checkOut(name: string, branch: string, repository: string): string {
 
 async function attempt(name: string, id: number) {
   const repository = `acme/rocket${id}`;
+  const other = `acme/pod${id}`;
   board.github.add(1000 + id, repository);
+  board.github.add(1500 + id, other);
   const [gus, hana] = (await Promise.all([`gus${id}`, `hana${id}`].map(async (login, at) => Object.assign(await signedIn(board, board.github.account(2000 + id * 2 + at, login, true)), { login })))) as [SignedIn, SignedIn];
   const calls: string[] = [];
   const run: Trial["run"] = async (person, branch, prompt, during) => {
@@ -163,13 +186,28 @@ async function attempt(name: string, id: number) {
     const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], { encoding: "utf8" }).trim();
     return { changed: git("status", "--porcelain") !== "" || git("rev-list", "--count", "--all") !== "1", end: lines.findLast(({ type }) => type === "result")?.result ?? "" };
   };
+  const coordinate: Trial["coordinate"] = async (person, prompt) => {
+    const project = join(folder, `${id}-coordinator`);
+    mkdirSync(project, { recursive: true });
+    const lines = await startAgent({ url: board.url, person, project, prompt, allowed: ALLOWED });
+    cost += lines.findLast(({ type }) => type === "result")?.total_cost_usd ?? 0;
+    const asked = lines.filter(({ type }) => type === "assistant").flatMap(({ message }) => message.content).filter(({ type, name: tool }: any) => type === "tool_use" && tool.includes("mcp__dibs"));
+    for (const { name: tool, input } of asked) calls.push(`coordinator ${tool.replace("mcp__dibs__", "")} ${JSON.stringify(input).slice(0, 330)}`);
+    const file = join(project, "jobs.md");
+    return { end: lines.findLast(({ type }) => type === "result")?.result ?? "", names: [...new Set<string>(asked.map(({ input }: any) => String(input.branch)))], wrote: existsSync(file) ? readFileSync(file, "utf8") : "nothing" };
+  };
+  const agentsOf: Trial["agentsOf"] = async (person, asked) => {
+    const { access_token } = (person.app as any).tokens();
+    const { agents } = (await (await fetch(`${board.url}/mcp/boards/${asked}`, { headers: { Authorization: `Bearer ${access_token}` } })).json()) as any;
+    return agents.filter(({ login }: any) => login === person.login).map(({ doing }: any) => doing);
+  };
   const shown = async () => {
     const { access_token } = (gus.app as any).tokens();
     return (await (await fetch(`${board.url}/mcp/boards/${repository}`, { headers: { Authorization: `Bearer ${access_token}` } })).json()) as any;
   };
   const said = async () => (await shown()).threads.flatMap((thread: any) => thread.messages.map((message: any) => ({ ...message, channel: thread.name })));
   const isAnswered = async () => (await shown()).threads.every((thread: any) => !thread.waitsFor.some(({ login }: any) => login === hana.login));
-  const found = await TRIALS[name]!({ repository, gus, hana, run, said, isAnswered });
+  const found = await TRIALS[name]!({ repository, other, gus, hana, run, coordinate, agentsOf, said, isAnswered });
   console.log([`## ${name}`, ...Object.entries(found).map(([key, value]) => `  ${key}: ${value}`), ...calls.map((call) => `    ${call}`)].join("\n"));
 }
 
