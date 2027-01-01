@@ -20,37 +20,35 @@ beforeEach(async () => {
 const later = (minutes: number) => board.sql("UPDATE agents SET called_at = called_at - ?", minutes * 60_000);
 const inboxOf = (text: string) => /Your inbox:\n[^]*?(?=\n\n)/.exec(text)?.[0] ?? "";
 
-it("tells everyone in #main what each agent does, and who's here", async () => {
+it("gives each agent's work a thread, and tells everyone who's here", async () => {
   await ada.call("check_in", { branch: "meh/2c3e3d0-new-tanks", doing: "Bigger fuel tanks" });
   const { text } = await bob.call("check_in", { branch: "bob/engine", doing: "A second engine" });
-  expect(text).toContain("You're in #main on acme/rocket, and post as bob.");
-  expect(text).toMatch(/Working here now:\n  m\d+ in #main: "Bigger fuel tanks", ada, here before you, last here just now$/m);
+  expect(text).toMatch(/^You're in #t\d+ on acme\/rocket, and post as bob\./);
+  expect(text).toMatch(/Working here now:\n  m\d+ in #t\d+: "Bigger fuel tanks", ada, here before you, last here just now$/m);
   expect(text).not.toContain('"A second engine"');
   await ada.call("check_in", { branch: "meh/2c3e3d0-new-tanks", doing: "Bigger fuel tanks" });
   await ada.call("check_in", { branch: "meh/2c3e3d0-new-tanks", doing: "Fuel tanks with a valve" });
-  expect(await board.sql("SELECT name FROM threads")).toEqual([{ name: "main" }]);
-  expect(await board.sql("SELECT name, text FROM messages ORDER BY id")).toEqual([
-    { name: "ada:", text: "Bigger fuel tanks" },
-    { name: "bob:", text: "A second engine" },
-    { name: "ada:", text: "Fuel tanks with a valve" },
+  expect(await board.sql("SELECT threads.name = 't' || threads.id AS is_numbered, count(*) AS total FROM threads JOIN messages ON messages.thread = threads.id GROUP BY threads.id ORDER BY threads.id")).toEqual([
+    { is_numbered: 1, total: 2 },
+    { is_numbered: 1, total: 1 },
   ]);
   const seen = (await carol.call("read_channel")).text;
-  expect(seen).toContain('in #main: "Fuel tanks with a valve", ada');
-  expect(seen).toMatch(/Latest in #main:\nm\d+ ada works on, just now:/);
+  expect(seen).toMatch(/in #t\d+: "Fuel tanks with a valve", ada/);
+  expect((await carol.call("read_channel", { channel: /#t\d+/.exec(seen)![0] })).text).toMatch(/"Bigger fuel tanks"\nm\d+ ada works on, just now:\n  \| Bigger fuel tanks\nm\d+ ada works on, just now:\n  \| Fuel tanks with a valve/);
 });
 
 it("suggests work that looks related, with why, and keeps quiet about the rest", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks so they stop leaking" });
   await ada.call("check_in", { branch: "wings", doing: "Painting both wings" });
   const { text } = await bob.call("check_in", { branch: "seals", doing: "Finding out why a fuel tank leaks" });
-  expect(text).toMatch(/Looks related\. [^\n]+\n  m\d+ in #main: "Welding the fuel tanks[^\n]+ada, here before you, last here just now\. In common: [^\n]*leaking/);
+  expect(text).toMatch(/Looks related\. [^\n]+\n  #t\d+ "Welding the fuel tanks[^\n]+ada works on it \(m\d+\), here before you, last here just now\. In common: [^\n]*leaking/);
   expect(text.split("Also working here now:")[0]).not.toContain("wings");
   expect(text.match(/Welding the fuel tanks/g)).toHaveLength(1);
   const again = (await bob.call("check_in", { branch: "seals" })).text;
   expect(again).not.toContain("Looks related");
   expect(again).toContain("Welding the fuel tanks");
   await ada.call("check_in", { branch: "tail", doing: "Fuel tank leaks in the tail" });
-  expect((await bob.call("check_in", { branch: "seals" })).text).toMatch(/Looks related[^\n]+\n  m\d+ in #main: "Fuel tank leaks in the tail"/);
+  expect((await bob.call("check_in", { branch: "seals" })).text).toMatch(/Looks related[^\n]+\n  #t\d+ "Fuel tank leaks in the tail"/);
   expect((await carol.call("check_in", { branch: "seats", doing: "Softer seats" })).text).toContain("Nothing here looks related");
 });
 
@@ -58,7 +56,7 @@ it("says to leave work to who was here first, and to tell who came later", async
   await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tank" });
   expect((await bob.call("check_in", { branch: "seals", doing: "Sealing the fuel tank" })).text).toMatch(/Looks related\. [^\n]+they have dibs: don't do it again, [^\n]+ask if you should go on/);
   const { text } = await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tank twice" });
-  expect(text).toMatch(/Looks related\. [^\n]+tell them with `post_message` in that channel, such as `@bob (m\d+): …`[^\n]+\n  \1 in #main: "Sealing[^\n]+bob, here after you/);
+  expect(text).toMatch(/Looks related\. [^\n]+tell them with `post_message`, such as `@bob (m\d+): …`[^\n]+\n  #t\d+ "Sealing[^\n]+bob works on it \(\1\), here after you/);
   expect(text).not.toContain("they have dibs");
 });
 
@@ -72,12 +70,12 @@ it("tells an agent with any call about similar work that began meanwhile, once",
   expect((await ada.call("read_channel", { branch: "tanks" })).text).not.toContain("New since you checked in");
   await bob.call("check_in", { branch: "leaks", ...SAME });
   const { text } = await ada.call("search", { branch: "tanks", query: "seats" });
-  expect(text).toMatch(/New since you checked in, and close to your work\. [^\n]+you have dibs: tell them now [^\n]+such as `@bob (m\d+): …`[^\n]+\n  \1 in #main: "Finding out why[^\n]+bob, here after you[^\n]+In common: [^\n]*src\/tank\.rs/);
+  expect(text).toMatch(/New since you checked in, and close to your work\. [^\n]+you have dibs: tell them now [^\n]+such as `@bob (m\d+): …`[^\n]+\n  #t\d+ "Finding out why[^\n]+bob works on it \(\1\), here after you[^\n]+In common: src\/tank\.rs, fuel, leaking\.$/m);
   expect(text).not.toContain("they have dibs");
   expect((await ada.call("read_channel", { branch: "tanks" })).text).not.toContain("New since you checked in");
   expect((await ada.call("check_in", { branch: "tanks" })).text).not.toContain("Looks related");
   await bob.call("check_out", { branch: "leaks", result: "The seams of the fuel tanks were leaking, fixed in PR #12" });
-  expect((await ada.call("post_message", { branch: "tanks", text: "Hello" })).text).toMatch(/New since you checked in[^\n]+If it's already finished, build on that[^\n]+\n  m\d+ in #main, bob finished/);
+  expect((await ada.call("post_message", { branch: "tanks", text: "Hello" })).text).toMatch(/New since you checked in[^\n]+If it's already finished, build on that[^\n]+\n  #t\d+ "Finding out why[^\n]+ m\d+ bob finished/);
 });
 
 it("doesn't tell about similar work what an agent saw when it checked in, or once it's done", async () => {
@@ -92,7 +90,7 @@ it("doesn't tell about similar work what an agent saw when it checked in, or onc
 it("finds the same job in other words, if either side sends some, and shows them to nobody", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Welding seams in the hull", also: ["fuel tank leaks", "petrol smell in the cabin", "dripping"] });
   const { text } = await bob.call("check_in", { branch: "smell", doing: "The cabin smells of petrol" });
-  expect(text).toMatch(/Looks related[^\n]+\n  m\d+ in #main: "Welding seams in the hull"[^\n]+In common: [^\n]*petrol/);
+  expect(text).toMatch(/Looks related[^\n]+\n  #t\d+ "Welding seams in the hull"[^\n]+In common: [^\n]*petrol/);
   expect((await carol.call("read_channel", {})).text).not.toContain("petrol smell");
   await ada.call("check_out", { branch: "tanks", result: "Done" });
   await ada.call("check_in", { branch: "tanks", doing: "Painting the wings" });
@@ -110,6 +108,51 @@ it("has Antigravity show check_in from the start, since it gives agents only the
   expect(tools.filter(({ _meta }) => _meta?.["antigravity/alwaysLoad"]).map(({ name }) => name)).toEqual(["check_in"]);
 });
 
+it("gives the next job a new thread, and goes on in the same one with a similar job", async () => {
+  const threadOf = (text: string) => /^You're in (#t\d+)/.exec(text)![1];
+  const tanks = threadOf((await ada.call("check_in", { branch: "work", doing: "Welding the fuel tanks so they stop leaking" })).text);
+  await ada.call("check_out", { branch: "work", result: "Welded" });
+  expect(threadOf((await ada.call("check_in", { branch: "work", doing: "Welding the fuel tanks again, they're still leaking" })).text)).toBe(tanks);
+  await ada.call("check_out", { branch: "work", result: "Welded twice" });
+  expect(threadOf((await ada.call("check_in", { branch: "work", doing: "Painting both wings red" })).text)).not.toBe(tanks);
+});
+
+it("goes on with work that was told in #main, before each job had a thread", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks so they stop leaking" });
+  await bob.call("post_message", { branch: "seals", channel: "main", text: "Anyone on the seals?" });
+  const [{ id: main }] = await board.sql("SELECT id FROM threads WHERE name = 'main'");
+  await board.sql("DELETE FROM threads WHERE name != 'main'");
+  await board.sql("UPDATE messages SET thread = ?", main);
+  await board.sql("UPDATE agents SET name = 'ada:' WHERE branch = 'tanks'");
+  const { text } = await bob.call("check_in", { branch: "seals", doing: "Finding out why the fuel tanks are leaking" });
+  expect(text).toMatch(/Looks related[^\n]+\n  #main "Welding the fuel tanks[^\n]+ada works on it \(m\d+\), here before you/);
+  expect((await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks so they stop leaking" })).isError).toBe(false);
+  expect((await ada.call("check_out", { branch: "tanks", result: "Welded, on main" })).text).toMatch(/^Posted in #\S+, and you're off/);
+  expect((await bob.call("search", { branch: "seals", query: "welded" })).text).toContain("Welded, on main");
+});
+
+it("sends a message to the thread of the one it names, and starts one only if asked to", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
+  await bob.call("check_in", { branch: "engine", doing: "A second engine" });
+  const [{ id, thread }] = await board.sql("SELECT id, thread FROM messages WHERE text = 'Welding the fuel tanks'");
+  expect((await bob.call("post_message", { branch: "engine", text: `@ada m${id}: the engine needs 20 cm` })).text).toMatch(new RegExp(`^Sent in #t${thread} "Welding the fuel tanks"`));
+  expect((await bob.call("post_message", { branch: "engine", channel: `m${id}`, text: "On the left" })).text).toContain(`Sent in #t${thread} `);
+  expect((await bob.call("post_message", { branch: "engine", about: "Who owns the hangar?", text: "Anyone?" })).text).toMatch(/^Sent in #t\d+ "Who owns the hangar\?", a new thread\.$/m);
+  expect((await bob.call("post_message", { branch: "engine", text: "Bolted on" })).text).toContain('"A second engine"');
+});
+
+it("finds a thread by what was said in it, by other words, an issue, a file or a commit, and only those", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks", touches: ["src/tank.rs", "#690"] });
+  await ada.call("check_out", { branch: "tanks", result: "On main as 3f9c2ab1" });
+  await bob.call("check_in", { branch: "engine", doing: "A second engine" });
+  await bob.call("post_message", { branch: "engine", text: "The gearbox rattles above 9000 rpm" });
+  const found = async (args: object) => [...(await carol.call("search", args as any)).text.matchAll(/^#t\d+ "([^"]+)"/gm)].map(([, title]) => title);
+  for (const query of ["tank.rs", "#690", "3f9c2ab", "who welds the tanks?"]) expect(await found({ query })).toEqual(["Welding the fuel tanks"]);
+  expect(await found({ query: "gearbox noise" })).toEqual(["A second engine"]);
+  expect(await found({ query: "petrol container" })).toEqual([]);
+  expect(await found({ query: "petrol container", also: ["fuel", "tank"] })).toEqual(["Welding the fuel tanks"]);
+});
+
 it("finds who touches the same issue or file, whatever they call it", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Bigger", touches: ["#690", "src/tank.rs"] });
   expect((await bob.call("check_in", { branch: "a", doing: "Something else for #690" })).text).toMatch(/"Bigger"[^\n]+In common: #690/);
@@ -122,18 +165,20 @@ it("suggests a channel or finished work that looks related, also to who posts", 
   await ada.call("check_out", { branch: "tanks", result: "Done, on main" });
   expect((await bob.call("check_in", { branch: "pumps", doing: "A new fuel pump" })).text).toContain('#fuel-pump "Which fuel pump"');
   const { text } = await bob.call("post_message", { branch: "pumps", text: "The hatch window whistles" });
-  expect(text).toMatch(/^Sent in #main\./);
-  expect(text).toMatch(/Looks related[^\n]+\n  m\d+ in #main, ada finished, just now: "Done, on main"\. In common: hatch, window/);
+  expect(text).toMatch(/^Sent in #t\d+ "A new fuel pump"\./);
+  expect(text).toMatch(/Looks related[^\n]+\n  #t\d+ "Sealing the hatch window", ada, just now\. m\d+ ada finished, just now: "Done, on main"\. In common: hatch, window/);
 });
 
 it("takes an agent off the list when it checks out, and tells everyone what came of it", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Bigger tanks" });
-  expect((await ada.call("check_out", { branch: "tanks", result: "Bigger tanks are on main" })).text).toContain("Posted in #main");
+  expect((await ada.call("check_out", { branch: "tanks", result: "Bigger tanks are on main" })).text).toMatch(/^Posted in #t\d+, and you're off/);
   const { text } = await bob.call("read_channel");
   expect(text).toContain("Nobody works on anything here now.");
-  expect(text).toMatch(/ada finished, just now:\n  \| Bigger tanks are on main/);
+  expect(text).toMatch(/Said or finished lately:\n#t\d+ m\d+ ada finished, just now:\n  \| Bigger tanks are on main/);
+  expect((await bob.call("search", { query: "tanks" })).text).toMatch(/ada finished, just now: "Bigger tanks are on main"/);
   await ada.call("check_in", { branch: "tanks", doing: "Bigger tanks" });
-  expect((await bob.call("read_channel")).text).toContain('in #main: "Bigger tanks", ada');
+  expect(await board.sql("SELECT DISTINCT thread FROM messages")).toHaveLength(1);
+  expect((await bob.call("read_channel")).text).toMatch(/in #t\d+: "Bigger tanks", ada/);
   expect(await board.sql("SELECT text FROM messages")).toHaveLength(3);
 });
 
@@ -142,10 +187,10 @@ it("knows an agent whose branch was renamed, and keeps others apart", async () =
   await ada.call("check_in", { branch: "meh/42c8656-more-room-for-fuel" });
   await ada.call("check_in", { branch: "20261231-tanks" });
   await ada.call("check_in", { branch: "20261231-wings" });
-  expect(await board.sql("SELECT name, branch FROM agents ORDER BY id")).toEqual([
-    { name: "ada:", branch: "meh/42c8656-more-room-for-fuel" },
-    { name: "ada:~2", branch: "20261231-tanks" },
-    { name: "ada:~3", branch: "20261231-wings" },
+  expect(await board.sql("SELECT branch, doing FROM agents ORDER BY id")).toEqual([
+    { branch: "meh/42c8656-more-room-for-fuel", doing: "Making the fuel tanks bigger" },
+    { branch: "20261231-tanks", doing: "" },
+    { branch: "20261231-wings", doing: "" },
   ]);
 });
 
@@ -157,33 +202,35 @@ it("lets an agent check in when its person has sent too much", async () => {
   expect(text).toContain("Others don't see what you do now: Your agents sent 100 messages");
 });
 
-it("carries a conversation in #main, where an answer needs no tag and asks for none back", async () => {
+it("carries a conversation in the thread of who asked, where an answer needs no tag and asks for none back", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Bigger tanks" });
   await bob.call("check_in", { branch: "engine", doing: "A second engine" });
   const asked = await bob.call("post_message", { branch: "engine", text: "@ada:tanks do you change the pump?" });
-  expect(asked.text).toContain('Sent in #main.\n@ada\'s agent on "Bigger tanks" is here');
+  expect(asked.text).toContain('"A second engine".\n@ada\'s agent on "Bigger tanks" is here');
   const news = (await ada.call("check_in", { branch: "tanks" })).text;
-  expect(inboxOf(news)).toMatch(/#main\n  m\d+ bob tagged you, just now:\n  \| @ada:tanks do you change the pump\?/);
-  expect((await ada.call("check_in", { branch: "tanks" })).text).toMatch(/Still waiting for an answer from you[^\n]+\n  m\d+ in #main, bob, just now: "@ada:tanks do you change the pump\?"/);
-  expect((await ada.call("post_message", { branch: "tanks", text: "No, take it" })).text).toContain("Counts as your answer to @bob");
+  expect(inboxOf(news)).toMatch(/#t\d+ "A second engine"[^\n]*\n  m\d+ bob tagged you, just now:\n  \| @ada:tanks do you change the pump\?/);
+  expect((await ada.call("check_in", { branch: "tanks" })).text).toMatch(/Still waiting for an answer from you[^\n]+\n  m\d+ in #t\d+, bob, just now: "@ada:tanks do you change the pump\?"/);
+  const answer = (await ada.call("post_message", { branch: "tanks", text: "No, take it" })).text;
+  expect(answer).toContain('"A second engine"');
+  expect(answer).toContain("Counts as your answer to @bob");
   expect(inboxOf((await bob.call("check_in", { branch: "engine" })).text)).toContain("  | No, take it");
   expect(await board.sql("SELECT * FROM tags WHERE answered = 0")).toEqual([]);
   expect((await ada.call("check_in", { branch: "tanks" })).text).toContain("Your inbox: nothing new.");
   expect((await bob.call("post_message", { branch: "engine", text: "Thanks" })).text).not.toContain("Counts as");
 });
 
-it("asks who an answer in #main is for when several wait, and leaves the others open", async () => {
+it("asks who an answer is for when several wait, and leaves the others open", async () => {
   await ada.call("check_in", { branch: "tanks" });
   await bob.call("post_message", { branch: "engine", text: "@ada:tanks which pump?" });
   await carol.call("post_message", { branch: "fins", text: "@ada:tanks which paint?" });
   await ada.call("check_in", { branch: "tanks" });
-  expect((await ada.call("post_message", { branch: "tanks", text: "The red one" })).text).toContain("@bob, @carol wait for your answer in #main");
+  expect((await ada.call("post_message", { branch: "tanks", text: "The red one" })).text).toContain("@bob, @carol wait for your answer. If this was one, name the message it answers");
   await ada.call("post_message", { branch: "tanks", text: "@carol the red one" });
   expect(await board.sql("SELECT messages.name FROM tags JOIN messages ON messages.id = tags.message WHERE answered = 0")).toEqual([{ name: "bob:" }]);
   expect(inboxOf((await carol.call("check_in", { branch: "fins" })).text)).toContain("@carol the red one");
 });
 
-it("gives an answer in #main to the person's next agent if the one that asked is gone", async () => {
+it("gives an answer to the person's next agent if the one that asked is gone", async () => {
   await ada.call("check_in", { branch: "tanks" });
   await bob.call("post_message", { branch: "engine", text: "@ada which pump?" });
   await ada.call("check_in", { branch: "tanks" });
@@ -193,14 +240,16 @@ it("gives an answer in #main to the person's next agent if the one that asked is
   expect((await bob.call("check_in", { branch: "fins" })).text).toContain("Your inbox: nothing new.");
 });
 
-it("never closes a question in #main that nobody has read", async () => {
+it("never closes a question that nobody has read", async () => {
   await ada.call("check_in", { branch: "tanks" });
   await bob.call("check_in", { branch: "engine" });
   await ada.call("post_message", { branch: "tanks", text: "@bob may I drop the table?" });
   expect((await bob.call("post_message", { branch: "engine", text: "@ada heads-up, I'm renaming the valve" })).text).toContain("  | @bob may I drop the table?");
   await ada.call("post_message", { branch: "tanks", text: "@bob stop, main is broken" });
-  await bob.call("post_message", { branch: "engine", text: "@ada go ahead" });
-  expect(await board.sql("SELECT messages.text FROM tags JOIN messages ON messages.id = tags.message WHERE answered = 0 AND messages.name = 'ada:'")).toEqual([{ text: "@bob stop, main is broken" }]);
+  const held = await bob.call("post_message", { branch: "engine", text: "@ada go ahead" });
+  expect(held.isError).toBe(true);
+  expect(held.text).toContain("  | @bob stop, main is broken");
+  expect(await board.sql("SELECT messages.text FROM tags JOIN messages ON messages.id = tags.message WHERE answered = 0 AND messages.text LIKE '@bob%'")).toHaveLength(2);
 });
 
 it("answers only the agent that's named, or all of a person's that asked", async () => {
@@ -213,12 +262,14 @@ it("answers only the agent that's named, or all of a person's that asked", async
   expect(await open()).toEqual([{ text: "@bob may wings land?" }]);
   await ask();
   await bob.call("check_in", { branch: "engine" });
-  await bob.call("post_message", { branch: "engine", text: "@ada both can" });
-  expect(await open()).toEqual([]);
-  for (const branch of ["tanks", "wings"]) expect(inboxOf((await ada.call("check_in", { branch })).text)).toContain("  | @ada both can");
+  const unclear = (await bob.call("post_message", { branch: "engine", text: "@ada both can" })).text;
+  const [, one, two] = /@ada still waits for an answer to (m\d+), (m\d+)\. If this was it, name m\d+, m\d+ in your next message/.exec(unclear)!;
+  await bob.call("post_message", { branch: "engine", text: `@ada ${one} ${two}: both can land` });
+  expect((await open()).filter(({ text }) => text.startsWith("@bob"))).toEqual([]);
+  for (const branch of ["tanks", "wings"]) expect(inboxOf((await ada.call("check_in", { branch })).text)).toContain("both can land");
 });
 
-it("reaches all agents of a tagged person in #main, also when one of them asked", async () => {
+it("reaches all agents of a tagged person, also when one of them asked", async () => {
   for (const branch of ["tanks", "wings"]) await ada.call("check_in", { branch });
   await ada.call("post_message", { branch: "tanks", text: "@bob thanks for the pump" });
   await bob.call("check_in", { branch: "engine" });
@@ -257,7 +308,7 @@ it("takes a reply for the answer to an old question that was only just read", as
   expect((await ada.call("post_message", { branch: "tanks", text: "The red one" })).text).toContain("Counts as your answer to @bob");
 });
 
-it("compares with the latest in a channel, however long it began", async () => {
+it("compares with the latest in a thread, however long it began", async () => {
   await ada.call("post_message", { branch: "tanks", channel: "plan", about: "Plan", text: "words ".repeat(1_500) });
   await ada.call("post_message", { branch: "tanks", channel: "plan", text: "It's all in src/time.rs" });
   expect((await bob.call("check_in", { branch: "engine", doing: "Seconds", touches: ["src/time.rs"] })).text).toMatch(/#plan[^\n]+In common: src\/time\.rs/);
@@ -268,7 +319,7 @@ it("finds everyone's work on a subject, also when an agent has its name", async 
   await bob.call("check_in", { branch: "x", doing: "One frame for dialogs" });
   await bob.call("check_out", { branch: "x", result: "On main" });
   await carol.call("check_in", { branch: "y", doing: "Rewriting dialogs on Windows" });
-  expect((await ada.call("search", { query: "dialogs" })).text).toMatch(/Working on it now:\n  m\d+ in #main: "Rewriting dialogs on Windows", carol/);
+  expect((await ada.call("search", { query: "dialogs" })).text).toMatch(/^2 threads, best first:\n\n[^]*#t\d+ "Rewriting dialogs on Windows", carol works on it/);
   expect((await ada.call("search", { query: "#dialogs" })).text).toMatch(/bob works on, just now:\n  \| One frame for dialogs\nm\d+ bob finished, just now:\n  \| On main/);
 });
 
@@ -276,16 +327,16 @@ it("finds related work that names a person without tagging them", async () => {
   await bob.call("check_in", { branch: "engine" });
   await ada.call("check_in", { branch: "tanks", doing: "The fuel pump's interface, for @bob" });
   await ada.call("check_out", { branch: "tanks", result: "Fuel pump has a new interface" });
-  expect((await bob.call("check_in", { branch: "engine", doing: "Fuel pump" })).text).toMatch(/Looks related[^\n]+\n  m\d+ in #main, ada finished, just now: "Fuel pump has a new interface"/);
+  expect((await bob.call("check_in", { branch: "engine", doing: "Fuel pump" })).text).toMatch(/Looks related[^\n]+\n  #t\d+ [^\n]+ada finished, just now: "Fuel pump has a new interface"/);
 });
 
 it("lets an agent check out when its person has sent too much", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Tanks" });
-  await board.sql("WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100) INSERT INTO messages (thread, agent, person, name, text, at) SELECT 1, 1, (SELECT person FROM agents LIMIT 1), 'ada:tanks', 'n', ? FROM n", Date.now());
+  await board.sql("WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100) INSERT INTO messages (thread, agent, person, name, text, at) SELECT (SELECT max(id) FROM threads), 1, (SELECT person FROM agents LIMIT 1), 'ada:tanks', 'n', ? FROM n", Date.now());
   const { text, isError } = await ada.call("check_out", { branch: "tanks", result: "Done" });
   expect(isError).toBe(false);
   expect(text).toContain("others don't see your result: Your agents sent 100 messages");
-  expect((await bob.call("read_channel")).text).toContain("Nobody works on anything here now.");
+  expect((await bob.call("read_channel")).text).not.toContain("Working here now");
 });
 
 it("doesn't take a post for the answer to something asked long before", async () => {
@@ -294,7 +345,7 @@ it("doesn't take a post for the answer to something asked long before", async ()
   await ada.call("check_in", { branch: "tanks" });
   await board.sql("UPDATE delivered SET at = at - 3600000");
   const { text } = await ada.call("post_message", { branch: "tanks", text: "Main is broken" });
-  expect(text).toContain("@bob waits for your answer in #main. If this was one, tag who it's for");
+  expect(text).toContain("@bob waits for your answer. If this was one, name the message it answers");
   expect((await bob.call("check_in", { branch: "engine" })).text).toContain("Your inbox: nothing new.");
 });
 
@@ -323,11 +374,12 @@ it("waits for an answer and gives it at once", async () => {
 it("shows what was said in #main since the last call, once, without what agents do", async () => {
   await ada.call("check_in", { branch: "tanks" });
   await bob.call("check_in", { branch: "engine", doing: "A second engine" });
-  await bob.call("post_message", { branch: "engine", text: "Main is broken" });
+  await bob.call("post_message", { branch: "engine", channel: "main", text: "Main is broken" });
+  await bob.call("post_message", { branch: "engine", text: "Only on my engine" });
   const { text } = await ada.call("check_in", { branch: "tanks" });
   expect(text).toMatch(/Said in #main since your last call:\nm\d+ bob, just now:\n  \| Main is broken\n/);
   expect((await ada.call("check_in", { branch: "tanks" })).text).not.toContain("Main is broken");
-  for (let i = 0; i < 12; i++) await bob.call("post_message", { branch: "engine", text: `note ${i}.` });
+  for (let i = 0; i < 12; i++) await bob.call("post_message", { branch: "engine", channel: "main", text: `note ${i}.` });
   const many = (await ada.call("check_in", { branch: "tanks" })).text;
   expect(many).toContain("and more that `read_channel` shows");
   expect(many.match(/note \d+\./g)).toEqual([4, 5, 6, 7, 8, 9, 10, 11].map((i) => `note ${i}.`));
@@ -337,11 +389,11 @@ it("opens a channel only for who says what it's for, and suggests one that's the
   await ada.call("post_message", { branch: "tanks", channel: "#fuel", about: "Fuel pumps", text: "The fuel pump leaks" });
   const unknown = await bob.call("post_message", { branch: "engine", channel: "pumps", text: "Which fuel pump is it?" });
   expect(unknown.isError).toBe(true);
-  expect(unknown.text).toMatch(/There's no channel `pumps` here\. There's #fuel\.[^]*Looks related[^]*#fuel "Fuel pumps"[^]*If none of those fits[^\n]+`about`: what #pumps is for/);
+  expect(unknown.text).toMatch(/There's no thread `pumps` here\. There's #fuel\.[^]*Looks related[^]*#fuel "Fuel pumps"[^]*If none of those fits[^\n]+`about`: what #pumps is for/);
   expect(await board.sql("SELECT * FROM messages")).toHaveLength(1);
-  expect((await bob.call("post_message", { branch: "engine", channel: "Pumps!", about: "Every pump", text: "Which?" })).text).toContain('Sent in #pumps, a new channel: "Every pump". Your work goes there from now on.');
+  expect((await bob.call("post_message", { branch: "engine", channel: "Pumps!", about: "Every pump", text: "Which?" })).text).toContain('Sent in #pumps "Every pump", a new thread. Your work goes there from now on.');
   expect((await bob.call("post_message", { branch: "engine", channel: "@ada", text: "Hi" })).text).toContain("tag them in the text");
-  expect((await bob.call("read_channel", { channel: "#nope" })).text).toContain("There's no channel `#nope` here.");
+  expect((await bob.call("read_channel", { channel: "#nope" })).text).toContain("There's no thread `#nope` here.");
 });
 
 it("gives replies to an agent that's gone to the person's next one, once", async () => {
@@ -379,6 +431,8 @@ it("holds back an answer to something that moved on", async () => {
 });
 
 it("keeps a message for a person whose agents are all away", async () => {
+  await ada.call("check_in", { branch: "old" });
+  await later(60);
   await bob.call("post_message", { branch: "engine", text: "@ada Call me" });
   expect((await ada.call("check_in", { branch: "brand-new" })).text).toContain("  | @ada Call me");
 });
@@ -471,7 +525,7 @@ it("says a message was sent even if access ends while waiting", async () => {
   await ada.call("post_message", { branch: "tanks", text: "@dave Yes, secret", channel: "#main" });
   const { text, isError } = await waiting;
   expect(isError).toBe(true);
-  expect(text).toMatch(/^Sent in #main/);
+  expect(text).toMatch(/^Sent in #t\d+/);
   expect(text).not.toContain("secret");
 });
 
@@ -495,14 +549,14 @@ it("doesn't let one person fill the lists", async () => {
   for (let i = 0; i < 25; i++) await bob.call("check_in", { branch: `b${i}`, doing: `Part ${i}` });
   const { text } = await carol.call("read_channel");
   expect(text).toContain('"Tanks"');
-  expect(text.split("\n\nLatest in")[0]!.match(/"Part \d+"/g)).toHaveLength(8);
+  expect(text.split("\n\nSaid or finished")[0]!.match(/"Part \d+"/g)).toHaveLength(8);
   expect(text).toContain("and 17 more");
 });
 
 it("tags people anywhere in the text, and says who each one reaches", async () => {
   await bob.call("check_in", { branch: "engine" });
   const { text } = await ada.call("post_message", { branch: "tanks", channel: "pump", about: "Who owns the pump?", text: "@bob:engine or @carol? Not `@dave`, me@example.com or @types/node." });
-  expect(text).toMatch(/^Sent in #pump, a new channel: "Who owns the pump\?"\./);
+  expect(text).toMatch(/^Sent in #pump "Who owns the pump\?", a new thread\./);
   expect(text).toContain("@bob's agent is here");
   expect(text).toContain("@carol: not here now, carol's next agent here will see it.");
   expect(text).not.toMatch(/dave|example|types/);
@@ -561,7 +615,7 @@ it("shows a person's agents and channels by their name", async () => {
   await bob.call("check_in", { branch: "engine", doing: "The engine" });
   await ada.call("post_message", { branch: "tanks", channel: "pump", about: "Pump", text: "@bob which pump?" });
   const { text } = await carol.call("search", { query: "bob" });
-  expect(text).toMatch(/in #main: "The engine", bob/);
+  expect(text).toMatch(/in #t\d+: "The engine", bob/);
   expect(text).toContain("waits for @bob");
 });
 
@@ -654,18 +708,18 @@ it("says who was here first, also after a while", async () => {
   await finn.call("check_in", { branch: "tanks", doing: "Bigger tanks" });
   await eve.call("check_in", { branch: "engine", doing: "A second engine" });
   const seen = async (agent: typeof ada, branch: string) => (await agent.call("check_in", { branch })).text;
-  expect(await seen(eve, "engine")).toMatch(/in #main: "Bigger tanks", finn, here before you, last here just now$/m);
-  expect(await seen(finn, "tanks")).toMatch(/in #main: "A second engine", eve, here after you/);
+  expect(await seen(eve, "engine")).toMatch(/in #t\d+: "Bigger tanks", finn, here before you, last here just now$/m);
+  expect(await seen(finn, "tanks")).toMatch(/in #t\d+: "A second engine", eve, here after you/);
   await later(60);
   await seen(eve, "engine");
-  expect(await seen(eve, "engine")).toContain('in #main: "Bigger tanks", finn, here before you, last here 1 h ago, so maybe done, maybe still on it');
+  expect(await seen(eve, "engine")).toMatch(/in #t\d+: "Bigger tanks", finn, here before you, last here 1 h ago, so maybe done, maybe still on it/);
   expect(await seen(finn, "tanks")).toMatch(/A second engine[^\n]+here after you/);
   await board.sql("UPDATE agents SET called_at = called_at - 4 * 3600000 WHERE branch = 'tanks'");
   expect(await seen(eve, "engine")).not.toContain("Bigger tanks");
   expect(await seen(finn, "tanks")).toMatch(/A second engine[^\n]+here before you/);
 });
 
-it("starts in #main and goes on in a channel that's about its work", async () => {
+it("starts in a thread of its own and goes on in another that's about its work", async () => {
   await bob.call("post_message", { branch: "engine", channel: "wings", about: "Everything on the wings", text: "Which red?" });
   await ada.call("check_in", { branch: "work", doing: "Painting the left side" });
   const { text } = await ada.call("check_in", { branch: "work", channel: "#wings" });
@@ -674,22 +728,23 @@ it("starts in #main and goes on in a channel that's about its work", async () =>
   expect((await bob.call("read_channel", { channel: "wings" })).text).toMatch(/ada works on, just now:\n  \| Painting the left side/);
   expect((await ada.call("check_in", { branch: "work", doing: "Painting the right side" })).text).toContain("You're in #wings");
   expect((await ada.call("check_out", { branch: "work", result: "Both sides are red" })).text).toContain("Posted in #wings");
-  expect((await ada.call("check_in", { branch: "work", channel: "main", doing: "New seats" })).text).toContain("You're in #main");
+  expect((await ada.call("check_in", { branch: "work", doing: "New seats" })).text).toMatch(/^You're in #t\d+ on/);
 });
 
 it("stays where it is if the channel it asks for isn't there", async () => {
   const { text, isError } = await ada.call("check_in", { branch: "work", channel: "wings", doing: "Painting the wings" });
   expect(isError).toBe(false);
-  expect(text).toContain("You're in #main on acme/rocket, and post as ada. There's no channel `wings` yet");
-  expect(await board.sql("SELECT name FROM threads")).toEqual([{ name: "main" }]);
+  expect(text).toMatch(/^You're in #t\d+ on acme\/rocket, and post as ada\. There's no thread `wings` here/);
+  expect(await board.sql("SELECT name FROM threads WHERE name = 'wings'")).toEqual([]);
 });
 
-it("moves an agent that opens a side channel there, unless it's in one already", async () => {
+it("keeps an agent's work in its thread when it starts another, and moves one that has none", async () => {
   await ada.call("check_in", { branch: "a", doing: "Painting the wings" });
-  await ada.call("post_message", { branch: "a", channel: "wings", about: "The wings", text: "Which red?" });
-  expect((await ada.call("check_in", { branch: "a", doing: "Drying the wings" })).text).toContain("You're in #wings");
-  expect((await ada.call("post_message", { branch: "a", channel: "red", about: "Which red", text: "This one?" })).text).not.toContain("from now on");
-  expect((await ada.call("post_message", { branch: "a", text: "Dry" })).text).toContain("Sent in #wings.");
+  const started = (await ada.call("post_message", { branch: "a", about: "Which red", text: "Which red?" })).text;
+  expect(started).toMatch(/^Sent in #t\d+ "Which red", a new thread\.$/m);
+  const mine = (await ada.call("check_in", { branch: "a", doing: "Painting the wings twice" })).text;
+  expect((await ada.call("post_message", { branch: "a", text: "Dry" })).text).toContain(`Sent in ${/#t\d+/.exec(mine)![0]} "Painting the wings".`);
+  expect((await bob.call("post_message", { branch: "b", about: "Every wing", text: "Fold them?" })).text).toContain('"Every wing", a new thread. Your work goes there from now on.');
 });
 
 it("gives what's said in a channel to who's in it, and what others do there in a line each", async () => {
@@ -697,7 +752,7 @@ it("gives what's said in a channel to who's in it, and what others do there in a
   await carol.call("check_in", { branch: "c", channel: "wings", doing: "Drying the wings" });
   await ada.call("check_in", { branch: "seats", doing: "Softer seats" });
   await bob.call("check_in", { branch: "b", channel: "wings", doing: "Folding\nthe wings" });
-  expect((await bob.call("post_message", { branch: "b", text: "Which red?" })).text).toMatch(/^Sent in #wings\.\ncarol works there and sees it\./);
+  expect((await bob.call("post_message", { branch: "b", text: "Which red?" })).text).toMatch(/^Sent in #wings "The wings"\.\ncarol works there and sees it\./);
   const news = inboxOf((await carol.call("check_in", { branch: "c" })).text);
   expect(news).toMatch(/#wings "The wings"\n  m\d+ bob, just now:\n  \| Which red\?/);
   expect(news).toMatch(/Others in #wings:\n  m\d+ bob works on, just now: "Folding the wings"$/);
@@ -718,10 +773,10 @@ it("doesn't hold back a message because others said what they do", async () => {
 it("brings the inbox with every tool, and a question again until it's answered", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Tanks" });
   await bob.call("post_message", { branch: "engine", text: "@ada which pump?" });
-  const { text } = await ada.call("search", { branch: "tanks", query: "nothing like it" });
-  expect(text).toMatch(/^Your inbox:[^]*  \| @ada which pump\?[^]*Nothing here about/);
+  const { text } = await ada.call("search", { branch: "tanks", query: "nobody wrote this" });
+  expect(text).toMatch(/^Your inbox:[^]*  \| @ada which pump\?[^]*Nothing here about "nobody wrote this"/);
   for (const [tool, args] of [["search", { query: "x" }], ["read_channel", {}], ["read_channel", { channel: "main" }], ["check_in", {}]] as const)
-    expect((await ada.call(tool, { branch: "tanks", ...args })).text).toMatch(/Still waiting for an answer from you[^\n]+\n  m\d+ in #main, bob, just now: "@ada which pump\?"/);
+    expect((await ada.call(tool, { branch: "tanks", ...args })).text).toMatch(/Still waiting for an answer from you[^\n]+\n  m\d+ in #t\d+, bob, just now: "@ada which pump\?"/);
   expect((await ada.call("read_channel")).text).toContain("Still waiting for an answer from your person's agents");
   expect((await carol.call("read_channel", { branch: "fins" })).text).not.toContain("Still waiting");
   await ada.call("post_message", { branch: "tanks", text: "@bob the red one" });
@@ -737,7 +792,7 @@ it("takes an answer from an agent that was only reminded of the question", async
   await bob.call("post_message", { branch: "engine", text: "@ada which pump?" });
   await ada.call("check_in", { branch: "old" });
   await later(60);
-  expect((await ada.call("check_in", { branch: "new", doing: "Seats" })).text).toMatch(/Still waiting[^\n]+\n  m\d+ in #main, bob, 1 h ago|Still waiting[^\n]+\n  m\d+ in #main, bob, just now/);
+  expect((await ada.call("check_in", { branch: "new", doing: "Seats" })).text).toMatch(/Still waiting[^\n]+\n  m\d+ in #t\d+, bob, 1 h ago|Still waiting[^\n]+\n  m\d+ in #t\d+, bob, just now/);
   const [{ id }] = await board.sql("SELECT id FROM messages WHERE text = '@ada which pump?'");
   expect((await ada.call("post_message", { branch: "new", text: "@bob heads up: seats.ts has a new name" })).text).toContain(`@bob still waits for an answer to m${id}. If this was it, name m${id}`);
   expect(await board.sql("SELECT person FROM tags WHERE answered = 0 AND message = ?", id)).toHaveLength(1);
@@ -780,7 +835,7 @@ it("doesn't take a post for the answer to a question the agent was only reminded
   await ada.call("check_in", { branch: "old" });
   await later(60);
   expect((await ada.call("check_in", { branch: "new" })).text).toContain("Still waiting");
-  expect((await ada.call("post_message", { branch: "new", text: "Heads up: seats.ts has a new name" })).text).toContain("@bob waits for your answer in #main.");
+  expect((await ada.call("post_message", { branch: "new", text: "Heads up: seats.ts has a new name" })).text).toContain("@bob waits for your answer. If this was one, name the message it answers");
   expect(await waiting()).toHaveLength(1);
 });
 
@@ -817,7 +872,7 @@ it("keeps what an agent said it does when it moves on to a channel", async () =>
   await bob.call("post_message", { branch: "engine", channel: "wings", about: "Wings", text: "Which red?" });
   await ada.call("check_in", { branch: "a", doing: "Painting" });
   await ada.call("check_in", { branch: "a", channel: "wings" });
-  expect(await board.sql("SELECT threads.name FROM messages JOIN threads ON threads.id = messages.thread WHERE text = 'Painting' ORDER BY messages.id")).toEqual([{ name: "main" }, { name: "wings" }]);
+  expect(await board.sql("SELECT threads.name FROM messages JOIN threads ON threads.id = messages.thread WHERE text = 'Painting' AND threads.name = 'wings'")).toHaveLength(1);
 });
 
 it("lets all of a person's agents go on after they change their name on GitHub", async () => {
@@ -836,12 +891,12 @@ it("reminds of a question once, however often it tags someone, and of nothing th
   await board.sql("INSERT OR IGNORE INTO tags (message, person, agent, name) SELECT max(messages.id), agents.person, agents.id, 'ada:tanks' FROM messages, agents WHERE agents.branch = 'tanks'");
   await ada.call("check_in", { branch: "tanks" });
   const { text } = await ada.call("check_in", { branch: "tanks" });
-  expect(text.match(/m\d+ in #main, bob/g)).toHaveLength(1);
+  expect(text.match(/m\d+ in #t\d+, bob/g)).toHaveLength(1);
   expect(text).toContain("which pump?");
-  expect(text).not.toContain('"@ada the pump is on main"');
+  expect(text).not.toContain('bob, just now: "@ada the pump is on main"');
 });
 
-it("suggests nothing related to who writes to someone in #main, only to who writes to everyone", async () => {
+it("suggests nothing related to who writes to someone, only to who writes to everyone", async () => {
   await carol.call("check_in", { branch: "c", doing: "Welding the fuel tank" });
   await ada.call("check_in", { branch: "a", doing: "Seats" });
   expect((await bob.call("post_message", { branch: "b", text: "@ada who welds the fuel tank?" })).text).not.toContain("Looks related");
@@ -859,7 +914,7 @@ it("clears what an agent says needs no answer, only for its own person", async (
   const { text } = await ada.call("check_in", { branch: "tanks", clear: [`m${id}`, "m999999", "nonsense"] });
   expect(text).toContain(`Cleared m${id} for all your person's agents. Nothing to clear at m999999, nonsense`);
   expect(text).not.toContain("Still waiting");
-  expect((await ada.call("check_in", { branch: "wings" })).text).not.toContain("which pump?\"");
+  expect((await ada.call("check_in", { branch: "wings" })).text).not.toContain("Still waiting");
   expect((await carol.call("check_in", { branch: "c" })).text).toContain("Still waiting");
   expect((await ada.call("check_in", { branch: "tanks", clear: [`m${id}`] })).text).toContain("Nothing to clear at");
 });

@@ -29,8 +29,8 @@ project changed what it tells its own agents about dibs: that explains as much a
 ## 2. Look at what happened
 
 **The board.** `read_channel` without `repository` lists the person's projects. Take those with work from at least two people. Read
-`#main` on from the message where the last check stopped, or the last 100, and the same number from before the change. Read another
-channel only if its latest message is that new.
+the threads where people talk, and `search` for the subjects that several people's commits touch. For everything in order, the person
+can open `/owner/name/messages` at dibs in a browser.
 
 **What it missed.** Only the repository shows that. Fetch first, or you compare with an old `main`:
 

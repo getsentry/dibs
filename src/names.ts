@@ -3,6 +3,8 @@ const RESERVED_CHANNEL = /^(?:inbox|all|search|[tm]\d+)$/;
 
 export const MAIN = "main";
 
+export const isOwnThread = (name: string): boolean => /^t\d+$/.test(name);
+
 export type Author = { name: string; login: string; topic: string };
 
 export function authorOf(name: string): Author {

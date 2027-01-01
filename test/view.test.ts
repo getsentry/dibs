@@ -49,7 +49,7 @@ it("shows someone who can push what the agents do and say", async () => {
   const view = (await (await get(browser, "/acme/rocket/board.json")).json()) as any;
   expect(view.you).toEqual({ id: ada.id, login: ada.login, canInvite: true });
   expect(view.agents).toMatchObject([{ login: ada.login, doing: "A second engine", isGuest: false }]);
-  expect(view.threads).toMatchObject([{ name: "main", total: 2, agents: [view.agents[0].id], waitsFor: [], messages: [{ text: "A second engine", isWork: true }, { text: "Who has the fuel?", isWork: false }] }]);
+  expect(view.threads).toMatchObject([{ name: expect.stringMatching(/^t\d+$/), title: "A second engine", total: 2, agents: [view.agents[0].id], waitsFor: [], messages: [{ text: "A second engine", isWork: true }, { text: "Who has the fuel?", isWork: false }] }]);
   expect(await (await get(browser, BOARD)).text()).toContain("A second engine");
 });
 
@@ -66,11 +66,11 @@ it("shows the whole message in the archive, including text on code fences", asyn
   expect(await archive(unclosed)).toContain(unclosed);
 });
 
-it("always shows #main, and what waits there however long ago it was asked", async () => {
+it("always shows #main once something is said there, and what waits however long ago it was asked", async () => {
   const agent = await signedIn(board, ada);
   const asks = await signedIn(board, board.github.account(++next, `eve-${next}`, true));
   await agent.call("check_in", { branch: "tanks" });
-  await asks.call("post_message", { branch: "pump", text: `@${ada.login} which pump?` });
+  await asks.call("post_message", { branch: "pump", channel: "main", text: `@${ada.login} which pump?` });
   const [{ thread, person }] = await board.sql("SELECT thread, person FROM messages WHERE text LIKE '%which pump?'");
   const many = (from: number, columns: string) => `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${from}) ${columns}`;
   await board.sql(many(160, "INSERT INTO messages (thread, agent, person, name, text, at) SELECT ?1, 0, 0, 'x:y', 'n', ?2 FROM n"), thread, Date.now());
@@ -84,12 +84,13 @@ it("always shows #main, and what waits there however long ago it was asked", asy
   expect(main.messages[0]).toMatchObject({ id: main.askedIn, text: `@${ada.login} which pump?` });
 });
 
-it("counts each question and each unread answer in #main, until it's read or answered", async () => {
+it("counts each question and each unread answer, until it's read or answered", async () => {
   const mine = await signedIn(board, ada);
   const eve = board.github.account(++next, `eve-${next}`, true);
   const hers = await signedIn(board, eve);
   const { browser } = await opened(ada);
-  const unread = async () => ((await (await get(browser, "/acme/rocket/board.json")).json()) as any).threads[0].messages.filter(({ isUnread }: { isUnread: boolean }) => isUnread).map(({ text }: { text: string }) => text);
+  const unread = async () => ((await (await get(browser, "/acme/rocket/board.json")).json()) as any).threads.flatMap(({ messages }: any) => messages).filter(({ isUnread }: { isUnread: boolean }) => isUnread).sort((a: any, b: any) => a.id - b.id).map(({ text }: { text: string }) => text);
+  const open = async () => ((await (await get(browser, "/acme/rocket/board.json")).json()) as any).threads.filter(({ awaitsYou }: any) => awaitsYou).flatMap(({ messages, askedIn }: any) => messages.filter(({ id }: any) => id === askedIn)).sort((a: any, b: any) => a.id - b.id).map(({ text }: any) => text);
   await mine.call("check_in", { branch: "tanks" });
   await hers.call("check_in", { branch: "pump" });
   await mine.call("post_message", { branch: "tanks", text: `@${eve.login} which pump?` });
@@ -97,11 +98,14 @@ it("counts each question and each unread answer in #main, until it's read or ans
   await hers.call("post_message", { branch: "pump", text: "The red one" });
   await hers.call("post_message", { branch: "pump", text: `@${ada.login} which paint?` });
   await hers.call("post_message", { branch: "wings", text: `@${ada.login} which wing?` });
-  expect(await unread()).toEqual(["The red one", `@${ada.login} which paint?`, `@${ada.login} which wing?`]);
-  await mine.call("check_in", { branch: "tanks" });
-  expect(await unread()).toEqual([`@${ada.login} which paint?`, `@${ada.login} which wing?`]);
-  await mine.call("post_message", { branch: "tanks", text: `@${eve.login} Blue, and the left one` });
+  expect(await unread()).toEqual(["The red one"]);
+  expect(await open()).toEqual([`@${ada.login} which paint?`, `@${ada.login} which wing?`]);
+  const { text } = await mine.call("check_in", { branch: "tanks" });
   expect(await unread()).toEqual([]);
+  expect(await open()).toEqual([`@${ada.login} which paint?`, `@${ada.login} which wing?`]);
+  const [paint, wing] = ["which paint", "which wing"].map((asked) => new RegExp(`(m\\d+) [^\\n]+\\n  \\| @\\S+ ${asked}`).exec(text)![1]);
+  await mine.call("post_message", { branch: "tanks", text: `@${eve.login} ${paint} blue, and ${wing} the left one` });
+  expect(await open()).toEqual([]);
 });
 
 it("keeps what only tells someone something in the inbox until an agent of theirs has it, and a question until it's answered", async () => {
@@ -111,7 +115,7 @@ it("keeps what only tells someone something in the inbox until an agent of their
   const { browser } = await opened(ada);
   const open = async () => ((await (await get(browser, "/acme/rocket/board.json")).json()) as any).threads.flatMap(({ name, awaitsYou, messages }: any) => [...(awaitsYou ? [`#${name}`] : []), ...messages.filter(({ isUnread }: any) => isUnread).map(({ text }: any) => text)]);
   await mine.call("check_in", { branch: "tanks" });
-  await hers.call("post_message", { branch: "pump", text: `@${ada.login} the pump is on main` });
+  await hers.call("post_message", { branch: "pump", channel: "main", text: `@${ada.login} the pump is on main` });
   await hers.call("post_message", { branch: "pump", channel: "wings", about: "Wings", text: `@${ada.login} the wings are red` });
   expect(await open()).toEqual(expect.arrayContaining(["#main", "#wings", `@${ada.login} the pump is on main`]));
   await mine.call("check_in", { branch: "tanks" });
@@ -139,7 +143,7 @@ it("searches everything said in a project, and shows where it was said", async (
   const search = (query: string, headers: Record<string, string> = { Origin: board.url }) => browser.request(`${board.url}${BOARD}/search.json`, { method: "POST", body: query, headers });
   const found = (await (await search("tanks red")).json()) as any;
   expect(found).toMatchObject({ hasMore: false, messages: [{ channel: "pump", text: expect.stringMatching(/^…[^]*the TANKS need the red one$/) }] });
-  expect(((await (await search("tanks")).json()) as any).messages.map(({ channel }: { channel: string }) => channel)).toEqual(["pump", "main"]);
+  expect(((await (await search("tanks")).json()) as any).messages.map(({ title }: { title: string }) => title)).toEqual(["Which pump", "Bigger tanks"]);
   expect(((await (await search("%_'")).json()) as any).messages).toEqual([]);
   expect((await search("tanks", { Origin: "https://elsewhere.example" })).status).toBe(403);
   const { browser: other } = await opened(stranger);
@@ -399,12 +403,12 @@ it("marks what an agent does, and what a person's agents haven't read", async ()
   await mine.call("post_message", { branch: "tanks", channel: "fuel", about: "Fuel", text: "Which fuel?" });
   await other.call("post_message", { branch: "engine", channel: "fuel", text: "Leave room" });
   const { browser } = await opened(ada);
-  const messages = async (name: string) => ((await (await get(browser, `${BOARD}/board.json`)).json()) as any).threads.find((thread: any) => thread.name === name).messages.map(({ text, isWork, isDone, isUnread }: any) => [text, isWork, isDone, isUnread]);
-  expect(await messages("main")).toEqual([["Bigger tanks", true, false, false]]);
-  expect(await messages("fuel")).toEqual([["Which fuel?", false, false, false], ["Leave room", false, false, true]]);
+  const messages = async (name: string) => ((await (await get(browser, `${BOARD}/board.json`)).json()) as any).threads.find((thread: any) => thread.title === name).messages.map(({ text, isWork, isDone, isUnread }: any) => [text, isWork, isDone, isUnread]);
+  expect(await messages("Bigger tanks")).toEqual([["Bigger tanks", true, false, false]]);
+  expect(await messages("Fuel")).toEqual([["Which fuel?", false, false, false], ["Leave room", false, false, true]]);
   await mine.call("check_out", { branch: "tanks", result: "On main" });
-  expect(await messages("main")).toEqual([["Bigger tanks", true, false, false]]);
-  expect(await messages("fuel")).toEqual([["Which fuel?", false, false, false], ["Leave room", false, false, false], ["On main", true, true, false]]);
+  expect(await messages("Bigger tanks")).toEqual([["Bigger tanks", true, false, false], ["On main", true, true, false]]);
+  expect(await messages("Fuel")).toEqual([["Which fuel?", false, false, false], ["Leave room", false, false, false]]);
   await other.call("check_in", { branch: "engine", channel: "fuel", doing: "The engine" });
-  expect((await messages("fuel")).at(-1)).toEqual(["The engine", true, false, false]);
+  expect((await messages("Fuel")).at(-1)).toEqual(["The engine", true, false, false]);
 });

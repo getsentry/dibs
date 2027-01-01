@@ -1,20 +1,18 @@
 const COMMON = new Set(
-  `about add adding after again all allow also and another any are around ask back because been before being better branch but bug call can change changes changing check code commit could current currently
-   does doing done down each else even every feature file files find first fix fixed fixes fixing for from get getting give goes going good had has have help here how implement implementing improve into issue its
-   just keep land landing last let like look looking make making may merge more most move much must need needs new next not now off old once one only other our out over part plan planning please possible
-   project pull put read reading ready remove replace report request researching review run running same see set should show side small some start starting still such support sure take test testing tests than
-   that the their them then there these they thing this those through too try under until update updating use used using very want was way well were what when where which while who why will with without work working would write writing yet you your`.split(/\s+/),
+  `a about again all also an and another any are as at be because been before but by can could did do does for from had has have how i if in into is it its me my no not now of off on only or our out over so some
+   than that the their them then there these they this those to too until up us very was way we were what when where which while who why will with without would you your`.split(/\s+/),
 );
-const EXACT = /#\d+|(?:[\w.-]+\/)+[\w.-]*\w|\b[\w-]+\.[a-z]{1,5}\b|\b[A-Za-z]*[a-z][A-Z]\w*|\b\w+_\w+/g;
-const LONGEST_COMPARED = 5_000;
+const EXACT = /#\d+|\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b|(?:[\w.-]+\/)+[\w.-]*\w|\b[\w-]+\.[a-z]{1,5}\b|\b[A-Za-z]*[a-z][A-Z]\w*|\b\w+_\w+|\b\d{2,6}\b/g;
+const LONGEST_COMPARED = 10_000;
+const SHORT_HASH = 7;
 const LONGEST_TERM = 200;
 const EXACT_WEIGHT = 2;
-const ALSO_WEIGHT = 0.5;
+const ALSO_WEIGHT = 0.75;
 const SATURATION = 1.2;
-const LENGTH_PENALTY = 0.75;
+const LENGTH_PENALTY = 0.5;
 const BACKGROUND = 100;
-export const ENOUGH = 7;
-export const SURE = 15;
+export const ENOUGH = 8;
+export const SURE = 18;
 
 export type Described = { text: string; also?: string };
 export type Match<Of> = { item: Of; score: number; shared: string[] };
@@ -31,6 +29,13 @@ function stem(word: string): string {
   return short.length < 3 ? word : short;
 }
 
+function exactly(found: string): string[] {
+  const term = found.toLowerCase();
+  if (/^\d{2,6}$/.test(term)) return [`#${term}`];
+  if (/^[0-9a-f]{7,40}$/.test(term)) return [term.slice(0, SHORT_HASH)];
+  return term.includes("/") ? [term, term.slice(term.lastIndexOf("/") + 1)] : [term];
+}
+
 function termsOf({ text, also = "" }: Described): Map<string, Term> {
   const terms = new Map<string, Term>();
   const add = (key: string, word: string, weight: number, isRepeated: boolean) => {
@@ -40,13 +45,15 @@ function termsOf({ text, also = "" }: Described): Map<string, Term> {
   };
   const read = (part: string, weight: number) => {
     const words = part.slice(0, LONGEST_COMPARED).split(/\s+/).filter((word) => word.length <= LONGEST_TERM).join(" ");
-    for (const [exact] of words.matchAll(EXACT)) if (!/^(?:and|or)\//i.test(exact)) add(`=${exact.toLowerCase()}`, exact, weight, false);
+    for (const [exact] of words.matchAll(EXACT)) if (!/^(?:and|or)\//i.test(exact)) for (const term of exactly(exact)) add(`=${term}`, exact, weight, false);
     for (const [word] of words.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().matchAll(/[a-z][a-z0-9]+/g)) if (!COMMON.has(word)) add(stem(word), word, weight, weight === 1);
   };
   read(text, 1);
   read(also, ALSO_WEIGHT);
   return terms;
 }
+
+const withoutParts = (words: string[]): string[] => words.filter((word) => !words.some((other) => other.length > word.length && /[^a-z]/i.test(other) && other.toLowerCase().split(/[^a-z0-9]+/).includes(word.toLowerCase())));
 
 export function relatedTo<Of>(wanted: Described, items: Of[], describe: (item: Of) => Described, enough = ENOUGH): Match<Of>[] {
   const asked = [...termsOf(wanted)];
@@ -67,7 +74,7 @@ export function relatedTo<Of>(wanted: Described, items: Of[], describe: (item: O
         const common = (found.weight * (SATURATION + 1)) / (found.weight + SATURATION * (1 - LENGTH_PENALTY + (LENGTH_PENALTY * length) / usual));
         return { word: found.word, score: Math.min(1, weight) * (key.startsWith("=") ? EXACT_WEIGHT : 1) * rarity.get(key)! * common };
       });
-      return { item, score: shared.reduce((sum, { score }) => sum + score, 0), shared: [...new Set(shared.sort((a, b) => b.score - a.score).map(({ word }) => word))] };
+      return { item, score: shared.reduce((sum, { score }) => sum + score, 0), shared: withoutParts([...new Set(shared.sort((a, b) => b.score - a.score).map(({ word }) => word))]) };
     })
     .filter(({ score }) => score >= enough)
     .sort((a, b) => b.score - a.score);

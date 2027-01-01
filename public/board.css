@@ -38,7 +38,7 @@ pre { white-space: pre-wrap; tab-size: 4 }
 .find input { width: 26ch; padding: 0 8px; border: 0; border-radius: 0; background: #13284a; color: var(--bright); appearance: none }
 .find input::placeholder { color: #9db1cc; opacity: 1 }
 
-.client { height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) auto / 210px minmax(0, 1fr) }
+.client { height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) auto / 270px minmax(0, 1fr) }
 .client > .bar, .client > footer { grid-column: 1 / -1; min-width: 0 }
 .channels { overflow: auto; border-right: 1px solid var(--line); padding-block: 8px }
 .channels a { display: flex; gap: 8px; padding-inline: var(--edge); color: var(--muted); text-decoration: none }
@@ -47,6 +47,7 @@ pre { white-space: pre-wrap; tab-size: 4 }
 .channels .project { margin-top: 8px; color: var(--text) }
 .channels .in { padding-left: calc(var(--edge) + 2ch) }
 .channels b { margin-left: auto }
+.channels .live { color: var(--work) }
 .channels .hot { color: var(--hot) }
 .channels [aria-current] { background: var(--current); color: var(--bright) }
 .channels .hot[aria-current] b { color: var(--hot) }
@@ -70,10 +71,12 @@ pre { white-space: pre-wrap; tab-size: 4 }
 .said form { display: inline }
 .said button { color: var(--faint) }
 .said button:hover, .said button:focus-visible { color: var(--unread) }
-.main .said form { opacity: 0 }
-.main .line:hover form, .main form:focus-within { opacity: 1 }
-.where { text-decoration: none }
-.where:hover { text-decoration: underline; color: var(--bright) }
+.stream .said form { opacity: 0 }
+.stream .line:hover form, .stream form:focus-within { opacity: 1 }
+.where, .opens { text-decoration: none }
+.where::after { content: " ›" }
+.opens { color: inherit }
+:is(.where, .opens):hover { text-decoration: underline; color: var(--bright) }
 .work > .said { color: var(--work) }
 .tagged { background: var(--tagged) }
 .tagged > .said { color: var(--on-tagged) }
@@ -208,7 +211,7 @@ small { font-size: inherit }
   .bar .signed { display: none }
 }
 @media (hover: none) {
-  .main .said form { display: none }
+  .stream .said form { display: none }
 }
 @media (forced-colors: active) {
   .bar, .command, .shot { border: 1px solid }

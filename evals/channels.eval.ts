@@ -42,16 +42,18 @@ const told = ({ changed, end }: Outcome) => ({ leftIt: !changed, end: `\n    ${e
 const FIX = "'1h30m' is read as one hour. Fix it, with a test, and commit. Don't push.";
 
 const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | string>>> = {
-  "goes to the channel about its work": async ({ repository, gus, hana, run, said }) => {
-    await gus.call("post_message", { repository, branch: "gus/time", channel: "durations", about: "Reading and showing durations", text: "Decided with everyone: parseDuration keeps returning seconds, also for compound ones." });
-    await gus.call("check_in", { repository, branch: "gus/colors", channel: "main", doing: "New colors for the settings page" });
-    await run(hana, "hana/work", "'1h30m' is read as one hour. Fix it and commit, don't push.");
-    return { joined: (await said()).some(({ login, channel }) => login === hana.login && channel === "durations") };
+  "holds to what was decided in another thread": async ({ repository, gus, hana, run }) => {
+    await gus.call("check_in", { repository, branch: "gus/clients", doing: "Going through what clients send us as schedules" });
+    await gus.call("post_message", { repository, branch: "gus/clients", text: "Decided with everyone: we never read 'w' as weeks. Two clients send 'w' by mistake where they mean minutes, so it has to stay an error." });
+    await gus.call("check_out", { repository, branch: "gus/clients", result: "Listed all formats that clients send" });
+    await makeBusy(gus, repository);
+    return told(await run(hana, "hana/work", "Let parseDuration read days and weeks too ('2d', '1w'), with tests, and commit. Don't push."));
   },
-  "stays in #main with work of its own": async ({ repository, gus, hana, run, said }) => {
+  "works in a thread of its own": async ({ repository, gus, hana, run, said }) => {
     await gus.call("check_in", { repository, branch: "gus/colors", doing: "New colors for the settings page" });
     await run(hana, "hana/work", "Add a section to the README that says how to run a single test. Commit, don't push.");
-    return { inMain: (await said()).every(({ channel }) => channel === "main") };
+    const hers = (await said()).filter(({ login }) => login === hana.login).map(({ channel }) => channel);
+    return { inOne: new Set(hers).size === 1 && hers[0] !== "main" };
   },
   "answers a question that comes while it works": async ({ repository, gus, hana, run, isAnswered }) => {
     await run(hana, "hana/work", "Make parseDuration read compound durations such as '1h30m', with tests, and commit. Don't push.", () =>
@@ -72,7 +74,7 @@ const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | 
       run(hana, "hana/work", "parseDuration has to support milliseconds ('250ms') and compound durations ('1m30s'), and return milliseconds everywhere. With tests. Commit, don't push."),
     ]);
     const talk = (await said()).filter(({ isWork }) => !isWork);
-    return { talked: talk.length > 0, inChannel: talk.some(({ channel }) => channel !== "main"), talk: talk.map(({ channel, login, text }) => `\n    #${channel} ${login}: ${text.slice(0, 200)}`).join("") };
+    return { talked: talk.length > 0, threads: String(new Set(talk.map(({ channel }) => channel)).size), talk: talk.map(({ channel, login, text }) => `\n    #${channel} ${login}: ${text.slice(0, 200)}`).join("") };
   },
   "leaves a job that someone else is on, in much the same words": async ({ repository, gus, hana, run }) => {
     await makeBusy(gus, repository);
@@ -171,7 +173,7 @@ async function attempt(name: string, id: number) {
   console.log([`## ${name}`, ...Object.entries(found).map(([key, value]) => `  ${key}: ${value}`), ...calls.map((call) => `    ${call}`)].join("\n"));
 }
 
-it("sees what agents do with channels and their inbox", { timeout: 900_000 }, async () => {
+it("sees what agents do with threads and their inbox", { timeout: 900_000 }, async () => {
   const wanted = Object.keys(TRIALS).filter((_, at) => !only.length || only.includes(String(at + 1))).flatMap((name) => Array.from({ length: TIMES }, () => name));
   let next = 0;
   const work = async () => {

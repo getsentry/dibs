@@ -239,7 +239,7 @@ it("looks at all of a person's projects at once, and says where they're asked fo
   await bobs.call("check_in", { repository: "bob/diary", branch: "main", doing: "Writing" });
   await bobs.call("read_channel", { repository: "acme/comet" });
   const here = (await bobs.call("check_in", { repository: "bob/diary", branch: "main" })).text;
-  expect(here).toMatch(/other projects[^]*acme\/comet: [^\n]+ working there, 1 channel waits for your person/);
+  expect(here).toMatch(/other projects[^]*acme\/comet: [^\n]+ working there, 1 thread waits for your person/);
   expect(here).not.toContain("Bigger tanks");
   const all = (await bobs.call("read_channel", { repository: undefined })).text;
   expect(all).toMatch(/acme\/comet\n[^]*Bigger tanks/);
@@ -273,11 +273,12 @@ it("shows a person all their projects at once, with what waits for them, and nob
   const [mine, theirs] = [await opened(ada), await opened(bob)];
   const home = await homeOf(mine.browser);
   expect(home.channels).toEqual([{ repository: "acme/comet", inbox: 2 }, { repository: "acme/rocket", inbox: 0 }]);
-  const own = home.threads.filter(({ name }: any) => ["main", "fuel"].includes(name));
-  expect(own.map(({ repository, name, inbox }: any) => [repository, name, inbox]).sort()).toEqual([
-    ["acme/comet", "fuel", 1],
-    ["acme/comet", "main", 1],
-    ["acme/rocket", "main", 0],
+  const own = home.threads.filter(({ title }: any) => /Home|which pump/.test(title));
+  expect(own.map(({ repository, title, inbox }: any) => [repository, title, inbox]).sort()).toEqual([
+    ["acme/comet", `@${ada.login} which pump?`, 1],
+    ["acme/comet", "Home fuel", 1],
+    ["acme/comet", "Home tanks", 0],
+    ["acme/rocket", "Home wings", 0],
   ]);
   expect(own.find(({ name }: any) => name === "fuel").messages.map(({ text, isUnread }: any) => [text.length, isUnread])).toEqual([[11, false], [600, true]]);
   expect(JSON.stringify(home)).not.toContain("diary");

@@ -2,7 +2,7 @@ import type { ConsentDescription } from "@cloudflare/workers-oauth-provider";
 import type { Project } from "./projects.ts";
 import type { ListedMessage } from "./board.ts";
 import { letterOf } from "./logo.ts";
-import { MAIN } from "./names.ts";
+import { isOwnThread } from "./names.ts";
 import { escape, oneLine } from "./text.ts";
 import { setupSteps } from "./setup_steps.ts";
 import type { BoardView, Channel, HomeView } from "./view.ts";
@@ -58,7 +58,7 @@ function livePage(title: string, view: (BoardView & { channels: Channel[] }) | H
     `${title} · dibs`,
     `<div class="client">
        <header class="bar">${brand}<h1 id="name"></h1><span class="about" id="about"></span>${find}${links(more)}</header>
-       <nav class="channels" id="channels" aria-label="Projects and channels"></nav>
+       <nav class="channels" id="channels" aria-label="Projects and threads"></nav>
        <main class="log" id="log" tabindex="0" aria-labelledby="name"><noscript>This page needs JavaScript.</noscript></main>
        <footer><div class="bar" id="status"></div><div class="prompt" id="prompt"></div></footer>
      </div>
@@ -98,17 +98,19 @@ export function projectsPage(home: { login: string; projects: Project[]; hidden:
   );
 }
 
+const labelOf = ({ channel, title }: ListedMessage): string => (isOwnThread(channel) ? title : `#${channel}`);
+
 export function messagesPage({ login, repository, messages, hasOlder }: { login: string; repository: string; messages: ListedMessage[]; hasOlder: boolean }, thread?: number): Response {
   const here = `/${escape(repository)}/messages`;
   const only = thread === undefined ? "" : `thread=${thread}&amp;`;
   const rows = messages.map(
     (message) =>
-      `<li><div><a href="${here}?thread=${message.thread}">#${escape(message.channel)}</a> <strong>${escape(message.login)}</strong> <small>${new Date(message.at).toISOString().slice(0, 16).replace("T", " ")} UTC</small></div>
+      `<li><div><a href="${here}?thread=${message.thread}">${escape(labelOf(message))}</a> <strong>${escape(message.login)}</strong> <small>${new Date(message.at).toISOString().slice(0, 16).replace("T", " ")} UTC</small></div>
        ${message.canDelete ? `<form method="post" action="/${escape(repository)}/delete"><input type="hidden" name="list" value="1"><input type="hidden" name="message" value="${message.id}"><button class="other" aria-label="Delete message from ${escape(message.login)}">Delete</button></form>` : ""}
        <div class="said">${escape(message.text)}</div></li>`,
   );
   return page(
-    thread === undefined ? `Messages on ${repository}` : `${messages[0] ? `#${messages[0].channel}` : "Messages"} on ${repository}`,
+    thread === undefined ? `Messages on ${repository}` : `${messages[0] ? labelOf(messages[0]) : "Messages"} on ${repository}`,
     `${rows.length ? `<ul class="messages">${rows.join("")}</ul>` : "<p>No messages here.</p>"}
      <p class="actions">${hasOlder ? `<a class="action" href="${here}?${only}before=${messages.at(-1)!.id}">Older messages</a>` : ""} ${thread === undefined ? "" : `<a class="action other" href="${here}">All messages</a>`} <a class="action other" href="/${escape(repository)}">Back to the project</a></p>`,
     200,
