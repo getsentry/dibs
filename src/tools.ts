@@ -3,6 +3,7 @@ import { z } from "zod";
 import { sumUp } from "./api.ts";
 import { type Board, NOTE, refusal, type Reply, type Waiting, type Work } from "./board.ts";
 import { type Env, installUrl, type Person } from "./env.ts";
+import { eventsFor, supportsEvents } from "./events.ts";
 import type { Remote } from "./host.ts";
 import { clean, repositoryName, shorten } from "./text.ts";
 
@@ -104,9 +105,11 @@ async function checkIn(env: Env, person: Person, asked: string, branch: string, 
 
 export function serveTools(request: Request, env: Env, person: Person): Promise<Response> {
   const ask = async (asked: string, call: (board: Remote<Board>) => Promise<Reply>) => answer(await askBoard(env, person, asked, call));
+  const copy = request.clone();
   const handler = createMcpHandler(
-    () => {
-      const server = new McpServer({ name: "dibs", version: "0.0.1" }, { instructions: INSTRUCTIONS });
+    async ({ era }) => {
+      const extensions = era === "modern" && (await supportsEvents(copy)) ? [eventsFor(env, person)] : [];
+      const server = new McpServer({ name: "dibs", version: "0.0.1" }, { instructions: INSTRUCTIONS, extensions });
       server.registerTool(
         "check_in",
         {

@@ -22,6 +22,7 @@ const NO_LOGO_MS = DAY;
 const MOST_NEWS = 30;
 const SHOWN_PER_PERSON = 5;
 const MOST_VIEWS_A_MINUTE = 60;
+const MOST_POLLS_A_MINUTE = 60;
 const SNAPSHOT_MS = 5 * MINUTE;
 const MOST_VIEWED_AGENTS = 200;
 const MOST_VIEWED_THREADS = 100;
@@ -136,6 +137,8 @@ type Conversation = { thread: Thread; isMain: boolean; messages: Message[]; work
 
 export type Found = { login: string; repository: string; messages: ListedMessage[]; hasMore: boolean };
 
+export type Received = { board: number; repository: string; messages: { id: number; thread: number; kind: "question" | "message"; at: number }[]; cursor: string; hasMore: boolean; isTruncated: boolean };
+
 export type Waiting = { agent: number; after: number; receipt: string; history: string };
 export type Reply = { text: string; isError?: boolean; repository?: Repository; waiting?: Waiting };
 
@@ -147,6 +150,7 @@ export class Board implements Core {
   private readonly app: RepositoryApp;
   private snapshot: Snapshot | undefined;
   private readonly views: Counts = new Map();
+  private readonly polls: Counts = new Map();
   private readonly calls: Counts = new Map();
   private readonly lookups: Counts = new Map();
   private readonly found = new Map<string, { until: number; id: number | undefined }>();
@@ -671,6 +675,40 @@ export class Board implements Core {
     const waiting = this.talksFor(person).filter((talk) => talk.awaitsYou);
     const waitingAt = waiting.length ? Math.max(...waiting.map((talk) => talk.said_at)) : null;
     return { people: [...new Set(agents.map((agent) => agent.login))], agents: agents.length, waiting: waiting.length, waitingAt };
+  }
+
+  async received(person: number, branch: string | undefined, cursor: string | null, most: number): Promise<Received | { refused: Refusal | "too_often" | "no_agent" }> {
+    const entered = await this.enter(person);
+    if ("refused" in entered) return entered;
+    if (isOverLimit(this.polls, person, MOST_POLLS_A_MINUTE)) return { refused: "too_often" };
+    const agent = branch === undefined ? undefined : this.findAgent(person, branch);
+    if (branch !== undefined && !agent) return { refused: "no_agent" };
+    const { newest } = this.sql.exec<{ newest: number }>("SELECT coalesce(max(id), 0) AS newest FROM messages").one();
+    const after = cursor !== null && /^\d{1,15}$/.test(cursor) ? Number(cursor) : undefined;
+    const isKnown = after !== undefined && after <= newest;
+    const ids = !isKnown ? [] : agent ? this.unread(agent, after).filter(isLoud).map(({ id }) => id) : this.unreadByAll(person, after);
+    const messages = ids.slice(0, most).flatMap((id) => this.messageWith(id));
+    const hasMore = ids.length > most;
+    return {
+      board: entered.repository.id,
+      repository: entered.repository.name,
+      messages: messages.map(({ id, thread, text, at }) => ({ id, thread, kind: asksBack(text) ? "question" : "message", at })),
+      cursor: String(hasMore ? messages.at(-1)!.id : newest),
+      hasMore,
+      isTruncated: cursor !== null && !isKnown,
+    };
+  }
+
+  private unreadByAll(person: number, after: number): number[] {
+    return this.sql
+      .exec<{ id: number }>(
+        `SELECT DISTINCT tags.message AS id FROM tags WHERE person = ?1 AND answered != ${ANSWERED} AND message > ?2
+           AND NOT EXISTS (SELECT 1 FROM delivered JOIN agents ON agents.id = delivered.agent WHERE delivered.message = tags.message AND agents.person = ?1) ORDER BY id`,
+        person,
+        after,
+      )
+      .toArray()
+      .map(({ id }) => id);
   }
 
   async logo(person: number): Promise<Logo | undefined> {
