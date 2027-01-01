@@ -149,15 +149,19 @@ export async function deleteMessage(request: Request, env: Env, name: string): P
   return redirect(new Headers(), form.has("list") ? `/${name}/messages` : `/${name}`, 303);
 }
 
+function pageOf(request: Request): { thread?: number; before?: number } {
+  const asked = new URL(request.url).searchParams;
+  const numbered = (part: string) => (/^\d{1,12}$/.test(asked.get(part) ?? "") ? Number(asked.get(part)) : undefined);
+  return { thread: numbered("thread"), before: numbered("before") };
+}
+
 export async function messages(request: Request, env: Env, name: string): Promise<Response> {
   const visit = await visitOf(request, env, name);
   if (!visit) return welcome(request, env, `/${name}`);
   const { session, found } = visit;
   if ("refused" in found) return refuse(env, session.login, name, found.refused);
-  const asked = new URL(request.url).searchParams;
-  const numbered = (part: string) => (/^\d{1,12}$/.test(asked.get(part) ?? "") ? Number(asked.get(part)) : undefined);
-  const thread = numbered("thread");
-  const answer = await env.boardOf(found.id).messages(session.person.id, thread, numbered("before"));
+  const { thread, before } = pageOf(request);
+  const answer = await env.boardOf(found.id).messages(session.person.id, thread, before);
   return "refused" in answer ? refuse(env, session.login, name, answer.refused) : messagesPage(answer, thread);
 }
 
@@ -198,6 +202,16 @@ export async function boardData(request: Request, env: Env, name: string): Promi
   const answer = "refused" in found ? found : await env.boardOf(found.id).view(session.person.id);
   if ("refused" in answer) return refused(STATUS_OF_REFUSAL[answer.refused]);
   return asData(request, answer.view);
+}
+
+export async function messagesData(request: Request, env: Env, name: string): Promise<Response> {
+  const refused = (status: number) => new Response(null, { status, headers: DATA_HEADERS });
+  const visit = await visitOf(request, env, name);
+  if (!visit) return refused(401);
+  const { session, found } = visit;
+  const { thread, before } = pageOf(request);
+  const answer = "refused" in found ? found : await env.boardOf(found.id).messages(session.person.id, thread, before);
+  return "refused" in answer ? refused(STATUS_OF_REFUSAL[answer.refused]) : Response.json(answer, { headers: DATA_HEADERS });
 }
 
 export async function search(request: Request, env: Env, name: string): Promise<Response> {

@@ -8,6 +8,7 @@ const SEARCH_AFTER_MS = 400;
 const IN_STREAM = { letters: 600, rows: 8 };
 const IN_CHANNEL = { letters: 4_000, rows: 40 };
 const MOST_FROM_ONE_PROJECT = 12;
+const NEAR_TOP = 400;
 const LISTED_MS = 86_400_000;
 const MOST_LISTED = 25;
 const LONGEST_LABEL = 36;
@@ -33,6 +34,8 @@ let isLive = true;
 let address = location.hash;
 const left = new Map();
 const unfolded = new Set();
+const whole = new Map();
+const past = new Map();
 
 const TAG = /(?<![\w./@+-])@[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(?::[A-Za-z0-9](?:[A-Za-z0-9._/+~-]*[A-Za-z0-9])?)?(?![\w/@-])/g;
 
@@ -52,7 +55,7 @@ const dateOf = (at) => new Date(at).toLocaleDateString([], { day: "numeric", mon
 const dayOf = (at) => new Date(at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 
 function chooseColors() {
-  const said = [...view.threads.flatMap(({ startedBy, messages }) => [startedBy, ...messages]), ...(found?.messages ?? [])];
+  const said = [...view.threads.flatMap(({ startedBy, messages }) => [startedBy, ...messages]), ...(found?.messages ?? []), ...[...past.values()].flatMap(({ messages }) => messages)];
   const people = new Map(said.map(({ person, login }) => [login.toLowerCase(), person]));
   const taken = new Set();
   colors = new Map();
@@ -175,15 +178,52 @@ function deleteForm(message) {
 
 const nick = (login, isWork) => make("span", { class: `nick ${colorOf(login) ?? ""}`, title: login }, isWork && "* ", login);
 
-function unfold(key) {
+function unfold(key, repository, message) {
   const button = make("button", { type: "button", "data-key": `more-${key}` }, "[more]");
-  button.addEventListener("click", () => {
+  button.addEventListener("click", async () => {
+    if (message.isCut && !whole.has(key)) {
+      const page = await earlier(repository, message.id + 1).catch(() => undefined);
+      const text = page?.messages.find(({ id }) => id === message.id)?.text;
+      if (text === undefined) return void (button.textContent = "[couldn’t load, try again]");
+      whole.set(key, text);
+    }
     unfolded.add(key);
     const at = log.scrollTop;
     render();
     log.scrollTop = at;
   });
   return button;
+}
+
+async function earlier(repository, before) {
+  const { text } = await ask(`/${repository}/messages.json${before ? `?before=${before}` : ""}`, undefined, new AbortController().signal);
+  return JSON.parse(text);
+}
+
+async function loadHistory(repository) {
+  const known = past.get(repository) ?? { messages: [], hasOlder: true };
+  if (known.isLoading || !known.hasOlder) return;
+  past.set(repository, { ...known, isLoading: true, isFailed: false });
+  keepPlace(render);
+  const page = await earlier(repository, known.messages.at(-1)?.id).catch(() => undefined);
+  past.set(repository, page ? { messages: [...known.messages, ...page.messages], hasOlder: page.hasOlder } : { ...known, isFailed: true });
+  keepPlace(render);
+  loadNearTop();
+}
+
+function loadNearTop() {
+  const { isInbox } = place();
+  if (!isHome || isInbox || log.scrollTop > NEAR_TOP || isSelecting()) return;
+  const first = log.querySelector("[data-history]")?.dataset.history;
+  if (first && !past.get(first)?.isFailed) loadHistory(first);
+}
+
+function historyRow(repository) {
+  const { hasOlder = true, isLoading, isFailed } = past.get(repository) ?? {};
+  if (!hasOlder) return notice("no earlier messages");
+  const button = make("button", { type: "button", "data-history": repository, "data-key": `history-${repository}` }, isLoading ? "loading…" : isFailed ? "[couldn’t load, try again]" : "[earlier messages]");
+  button.addEventListener("click", () => loadHistory(repository));
+  return notice(button);
 }
 
 function whereOf(message, thread, repository, key) {
@@ -195,7 +235,9 @@ function whereOf(message, thread, repository, key) {
 
 function line(message, { repository = view.repository, thread, day }) {
   const key = `${repository}-${message.id}`;
-  const text = unfolded.has(key) ? message.text : cut(message.text);
+  const all = whole.get(key) ?? message.text;
+  const isFolded = !unfolded.has(key) && (message.isCut || cut(all) !== all);
+  const text = isFolded ? cut(message.text) : all;
   const where = thread && whereOf(message, thread, repository, key);
   const classes = ["line", message.isWork && "work", !message.isWork && isTagged(message.text) && message.person !== view.you.id && "tagged", message.isUnread && "fresh"];
   return make(
@@ -209,7 +251,7 @@ function line(message, { repository = view.repository, thread, day }) {
       where?.label && [where.label, " "],
       message.isDone && make("em", {}, "finished: "),
       where?.text ?? said(text),
-      text !== message.text && [" ", unfold(key)],
+      isFolded && [" ", unfold(key, repository, message)],
       !isHome && !found && message.canDelete && [" ", deleteForm(message)],
     ),
   );
@@ -257,12 +299,17 @@ function homeRows(isInbox) {
         .filter((thread) => thread.repository === repository)
         .flatMap((thread) => thread.messages.filter((message) => !isInbox || isInInbox(thread, message)).map((message) => ({ message, thread, isNew: isInInbox(thread, message) })))
         .sort(byTime);
-      return { repository, said: said.filter(({ isNew }, at) => isNew || at >= said.length - MOST_FROM_ONE_PROJECT) };
+      const since = past.get(repository)?.messages[0]?.id ?? Infinity;
+      const newest = said.filter(({ isNew, message }, at) => isNew || at >= said.length - MOST_FROM_ONE_PROJECT || message.id > since);
+      const known = new Set(newest.map(({ message }) => message.id));
+      const older = isInbox ? [] : (past.get(repository)?.messages ?? []).filter(({ id }) => !known.has(id)).map((message) => ({ message, thread: { id: message.thread, name: message.channel, title: message.title } }));
+      return { repository, said: [...older, ...newest].sort(byTime) };
     })
     .filter(({ said }) => said.length)
     .sort((a, b) => a.said.at(-1).message.at - b.said.at(-1).message.at);
   for (const { repository, said } of byProject) {
     rows.push(rule("project", link(`/${repository}`, `project-${repository}`, repository)));
+    if (!isInbox) rows.push(historyRow(repository));
     rows.push(...said.map(({ message, thread }) => line(message, { repository, thread, day: today })));
   }
   if (!rows.length)
@@ -408,6 +455,7 @@ function goTo(next) {
   if (top === undefined) toNews();
   else log.scrollTop = top;
   document.querySelector("#channels [aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" });
+  loadNearTop();
 }
 
 async function search(asked) {
@@ -427,19 +475,25 @@ async function post(path, body, signal) {
   return response.json();
 }
 
-function update(text) {
+function keepPlace(change) {
   const wasAtEnd = isAtEnd();
   const top = log.getBoundingClientRect().top;
   const rows = [...log.querySelectorAll("[data-line]")].map((row) => ({ line: row.dataset.line, ...row.getBoundingClientRect().toJSON() })).filter(({ bottom }) => bottom > top);
-  view = JSON.parse(text);
-  if (isHome) ({ channels: projects } = view);
-  shown = text;
-  changedAt = Date.now();
-  render();
+  change();
   if (wasAtEnd) return (log.scrollTop = log.scrollHeight);
   const again = (row) => log.querySelector(`[data-line="${CSS.escape(row.line)}"]`);
   const reading = rows.find(again);
   if (reading) log.scrollTop += again(reading).getBoundingClientRect().top - reading.top;
+}
+
+function update(text) {
+  keepPlace(() => {
+    view = JSON.parse(text);
+    if (isHome) ({ channels: projects } = view);
+    shown = text;
+    changedAt = Date.now();
+    render();
+  });
 }
 
 async function ask(path, known, signal) {
@@ -500,6 +554,7 @@ function look() {
 }
 
 addEventListener("hashchange", () => goTo(location.hash));
+log.addEventListener("scroll", loadNearTop, { passive: true });
 document.querySelector("#prompt").addEventListener("click", async ({ target }) => {
   const button = target.closest("button");
   if (!button) return;

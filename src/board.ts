@@ -655,7 +655,7 @@ export class Board implements Core {
           inbox: inboxOf(talk),
           messages: messages
             .filter((message, at) => at >= messages.length - (talk.name === MAIN ? MOST_OVERVIEWED_IN_MAIN : MOST_OVERVIEWED_MESSAGES) || message.id === askedIn || isUnread(message, person, talk))
-            .map((message) => ({ ...asViewed(message, person, access.role), text: shorten(message.text, LONGEST_OVERVIEWED), isUnread: isUnread(message, person, talk) })),
+            .map((message) => ({ ...asViewed(message, person, access.role), text: shorten(message.text, LONGEST_OVERVIEWED), isCut: message.text.length > LONGEST_OVERVIEWED, isUnread: isUnread(message, person, talk) })),
         };
       }),
     };

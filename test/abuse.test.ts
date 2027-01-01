@@ -241,6 +241,11 @@ it("lists every message, so any can be deleted", async () => {
   const older = /href="([^"]+before=\d+)"/.exec(first)![1]!.replace("&amp;", "&");
   const second = await (await browser.request(board.url + older)).text();
   expect(second.match(/<li>/g)).toHaveLength(30);
+  const page = async (one: Browser, before = "") => (await one.request(`${board.url}${HERE}/messages.json${before}`)).json() as any;
+  const newest = await page(browser);
+  expect(newest.messages[0]).toMatchObject({ text: "130 <b>old</b>", thread: 900 });
+  const rest = await page(browser, `?before=${newest.messages.at(-1).id}`);
+  expect([newest, rest].map(({ messages, hasOlder }) => [messages.length, hasOlder])).toEqual([[100, true], [30, false]]);
   const [{ id }] = await board.sql("SELECT min(id) AS id FROM messages");
   const back = await browser.post(`${HERE}/delete`, { message: String(id), list: "1" });
   expect(back.headers.get("Location")).toBe(`${HERE}/messages`);
@@ -250,6 +255,8 @@ it("lists every message, so any can be deleted", async () => {
   expect(theirs).not.toContain("Delete");
   const stranger = await opened(board.github.account(++next, `stranger-${next}`, false));
   expect((await stranger.request(`${board.url}${HERE}/messages`)).status).toBe(404);
+  expect((await stranger.request(`${board.url}${HERE}/messages.json`)).status).toBe(404);
+  expect((await fetch(`${board.url}${HERE}/messages.json`)).status).toBe(401);
 });
 
 it("gives a teammate's message a turn beside someone who floods an agent", async () => {
