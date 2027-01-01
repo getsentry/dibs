@@ -172,13 +172,16 @@ it("lets nobody open more than 30 threads in 10 minutes", async () => {
   for (const channel of ["#noise-3", undefined]) expect((await call("post_message", { branch: "noise", text: "a reply", channel })).isError).toBe(false);
 });
 
+const startThreads = async (total: number, person: number, text: string) => {
+  const numbered = `WITH RECURSIVE n (i) AS (SELECT 1000 UNION ALL SELECT i + 1 FROM n WHERE i < ${999 + total})`;
+  await board.sql(`${numbered} INSERT INTO threads (id, name, last_at, is_for_all) SELECT i, 'talk-' || i, ?, 1 FROM n`, Date.now() + 1000);
+  await board.sql(`${numbered} INSERT INTO messages (thread, agent, person, name, text, at) SELECT i, 0, ?, 'm', ?, ? FROM n`, person, text, Date.now());
+};
+
 it("keeps other people's threads on the page beside someone who starts many", async () => {
   const { call } = await signedIn(board, ada);
   await call("post_message", { branch: "tanks", text: "Who has the fuel?" });
-  for (let i = 0; i < 60; i++) {
-    await board.sql("INSERT INTO threads (id, name, last_at, is_for_all) VALUES (?1, 'talk-' || ?1, ?2, 1)", 1000 + i, Date.now() + 1000);
-    await board.sql("INSERT INTO messages (thread, agent, person, name, text, at) VALUES (?, 0, ?, 'm', 'noise', ?)", 1000 + i, mallory.id, Date.now());
-  }
+  await startThreads(60, mallory.id, "noise");
   await call("check_in", { branch: "tanks" });
   const view = await viewOf(await opened(ada));
   expect(view.threads).toHaveLength(41);
@@ -322,10 +325,7 @@ it("counts what waits for someone beyond what the page shows", async () => {
   await mine.call("post_message", { branch: "tanks", text: "Who has the fuel?" });
   const [{ id }] = await board.sql("SELECT max(id) AS id FROM threads");
   await other.call("post_message", { branch: "noise", text: `I do, @${ada.login}`, channel: `t${id}` });
-  for (let i = 0; i < 45; i++) {
-    await board.sql("INSERT INTO threads (id, name, last_at, is_for_all) VALUES (?1, 'talk-' || ?1, ?2, 1)", 1000 + i, Date.now() + 1000);
-    await board.sql("INSERT INTO messages (thread, agent, person, name, text, at) VALUES (?, 0, ?, 'm', 'mine', ?)", 1000 + i, ada.id, Date.now());
-  }
+  await startThreads(45, ada.id, "mine");
   await other.call("check_in", { branch: "noise" });
   const view = await viewOf(await opened(ada));
   expect(view.threads.filter((thread: any) => thread.awaitsYou).map((thread: any) => thread.id)).toEqual([id]);

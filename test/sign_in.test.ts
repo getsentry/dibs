@@ -152,38 +152,30 @@ it("lets nobody in on an old check while GitHub is down", async () => {
 });
 
 it("gives whoever takes over a repository's name an empty board", async () => {
-  const other = await startBoard();
-  try {
-    const old = other.github.repositories[0]!;
-    const eve = await signedIn(other, other.github.account(1, "eve", true));
-    await eve.call("post_message", { branch: "main", text: "Ours" });
-    old.name = "acme/rocket-old";
-    other.github.add(43, "acme/rocket");
-    const heir = other.github.account(2, "heir", true);
-    heir.pushesOnlyTo = ["acme/rocket"];
-    const { call } = await signedIn(other, heir);
-    expect((await call("read_channel")).isError).toBe(false);
-    expect((await call("read_channel")).text).not.toContain("Ours");
-    expect((await call("read_channel", { repository: "acme/rocket-old" })).isError).toBe(true);
-  } finally {
-    await other.stop();
-  }
+  const old = board.github.add(61, "acme/wanted");
+  const eve = await signedIn(board, board.github.account(++next, `eve-${next}`, true));
+  await eve.call("post_message", { repository: "acme/wanted", branch: "main", text: "Ours" });
+  old.name = "acme/wanted-old";
+  board.github.add(62, "acme/wanted");
+  const heir = board.github.account(++next, `heir-${next}`, true);
+  heir.pushesOnlyTo = ["acme/wanted"];
+  const { call } = await signedIn(board, heir);
+  const seen = await call("read_channel", { repository: "acme/wanted" });
+  expect(seen.isError).toBe(false);
+  expect(seen.text).not.toContain("Ours");
+  expect((await call("read_channel", { repository: "acme/wanted-old" })).isError).toBe(true);
 });
 
 it("goes on when the repository gets a new name", async () => {
-  const other = await startBoard();
-  try {
-    const { call } = await signedIn(other, other.github.account(1, "eve", true));
-    await call("post_message", { branch: "main", text: "Still here" });
-    Object.assign(other.github.repositories[0]!, { oldName: "acme/rocket", name: "acme/comet" });
-    other.github.appTokens.clear();
-    await other.recheckNow();
-    expect((await call("read_channel")).text).toContain("Still here");
-    const { call: later } = await signedIn(other, other.github.account(2, "fay", true));
-    for (const repository of ["acme/rocket", "acme/comet"]) expect((await later("read_channel", { repository })).text).toContain("Still here");
-  } finally {
-    await other.stop();
-  }
+  const renamed = board.github.add(60, "acme/old-name");
+  const { call } = await signedIn(board, board.github.account(++next, `eve-${next}`, true));
+  await call("post_message", { repository: "acme/old-name", branch: "main", text: "Still here" });
+  Object.assign(renamed, { oldName: "acme/old-name", name: "acme/new-name" });
+  board.github.appTokens.clear();
+  await board.recheckNow();
+  expect((await call("read_channel", { repository: "acme/old-name" })).text).toContain("Still here");
+  const { call: later } = await signedIn(board, board.github.account(++next, `fay-${next}`, true));
+  for (const repository of ["acme/old-name", "acme/new-name"]) expect((await later("read_channel", { repository })).text).toContain("Still here");
 });
 
 it("signs a person out of every app, and nobody else, on the sign-out page", async () => {
