@@ -52,6 +52,12 @@ it("suggests work that looks related, with why, and keeps quiet about the rest",
   expect((await carol.call("check_in", { branch: "seats", doing: "Softer seats" })).text).toContain("Nothing here looks related");
 });
 
+it("doesn't call a long description related for a few words that everyone uses", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks in src/hull/tank.ts so the new ones hold more, each with its own valve, on main before the launch", touches: ["src/hull/tank.ts", "src/hull/valve.ts"] });
+  const { text } = await bob.call("check_in", { branch: "seats", doing: "Softer seats in src/cabin/seat.ts for the crew, each with its own color, and a new page on the site that shows them, on main this week", touches: ["src/cabin/seat.ts", "site/seats.ts"] });
+  expect(text).toContain("Nothing here looks related");
+});
+
 it("says to leave work to who was here first, and to tell who came later", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tank" });
   expect((await bob.call("check_in", { branch: "seals", doing: "Sealing the fuel tank" })).text).toMatch(/Looks related\. [^\n]+they have dibs: don't do it again, [^\n]+ask if you should go on/);

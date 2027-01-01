@@ -1,9 +1,11 @@
 const COMMON = new Set(
-  `a about again all also an and another any are as at be because been before but by can could did do does for from had has have how i if in into is it its me my no not now of off on only or our out over so some
-   than that the their them then there these they this those to too until up us very was way we were what when where which while who why will with without would you your`.split(/\s+/),
+  `a about again all also an and another any are as at be because been before but by can could did do does each for from had has have how i if in into is it its main me more my new no not now of off on only or our out over own so some
+   same still than that the their them then there these they this those to too until up us very was way we were what when where which while who why will with without would you your`.split(/\s+/),
 );
 const EXACT = /#\d+|\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b|(?:[\w.-]+\/)+[\w.-]*\w|\b[\w-]+\.[a-z]{1,5}\b|\b[A-Za-z]*[a-z][A-Z]\w*|\b\w+_\w+|\b\d{2,6}\b/g;
 const LONGEST_COMPARED = 10_000;
+const PATH = /(?:[\w.-]+\/)+([\w.-]*\w)/g;
+const EXTENSION = /\b([\w-]+)\.[a-z]{1,5}\b/g;
 const SHORT_HASH = 7;
 const LONGEST_TERM = 200;
 const EXACT_WEIGHT = 2;
@@ -11,7 +13,9 @@ const ALSO_WEIGHT = 0.75;
 const SATURATION = 1.2;
 const LENGTH_PENALTY = 0.5;
 const BACKGROUND = 100;
-export const ENOUGH = 8;
+const LEAST = 8;
+const SHARE = 0.3;
+export const ENOUGH = 14;
 export const SURE = 18;
 
 export type Described = { text: string; also?: string };
@@ -46,7 +50,7 @@ function termsOf({ text, also = "" }: Described): Map<string, Term> {
   const read = (part: string, weight: number) => {
     const words = part.slice(0, LONGEST_COMPARED).split(/\s+/).filter((word) => word.length <= LONGEST_TERM).join(" ");
     for (const [exact] of words.matchAll(EXACT)) if (!/^(?:and|or)\//i.test(exact)) for (const term of exactly(exact)) add(`=${term}`, exact, weight, false);
-    for (const [word] of words.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().matchAll(/[a-z][a-z0-9]+/g)) if (!COMMON.has(word)) add(stem(word), word, weight, weight === 1);
+    for (const [word] of words.replace(PATH, "$1").replace(EXTENSION, "$1").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().matchAll(/[a-z][a-z0-9]+/g)) if (!COMMON.has(word)) add(stem(word), word, weight, weight === 1);
   };
   read(text, 1);
   read(also, ALSO_WEIGHT);
@@ -66,6 +70,8 @@ export function relatedTo<Of>(wanted: Described, items: Of[], describe: (item: O
     const uses = known.filter(({ terms }) => terms.has(key)).length;
     return [key, Math.log(1 + (known.length + BACKGROUND - uses + 0.5) / (uses + 0.5))];
   }));
+  const possible = asked.reduce((sum, [key, { weight }]) => sum + Math.min(1, weight) * rarity.get(key)!, 0);
+  const least = enough * Math.min(1, Math.max(LEAST, SHARE * possible) / ENOUGH);
   return known
     .map(({ item, terms, length }) => {
       const shared = asked.flatMap(([key, { weight }]) => {
@@ -76,6 +82,6 @@ export function relatedTo<Of>(wanted: Described, items: Of[], describe: (item: O
       });
       return { item, score: shared.reduce((sum, { score }) => sum + score, 0), shared: withoutParts([...new Set(shared.sort((a, b) => b.score - a.score).map(({ word }) => word))]) };
     })
-    .filter(({ score }) => score >= enough)
+    .filter(({ score }) => score >= least)
     .sort((a, b) => b.score - a.score);
 }
