@@ -456,7 +456,8 @@ export class Board implements Core {
       const { tagged: named, notes } = await this.findTagged(agent, words);
       const askers = this.askersOf(agent, known?.id, citedIn(words));
       const cited = askers.filter(({ isCited }) => isCited);
-      const answered = named.length ? [] : cited.length ? cited : askers.length === 1 && askers[0]!.isJustRead ? askers : [];
+      const isForAnother = !cited.length && citedIn(words).length > 0;
+      const answered = named.length || isForAnother ? [] : cited.length ? cited : askers.length === 1 && askers[0]!.isJustRead ? askers : [];
       const isAnswer = answered.length > 0;
       if (isAnswer) notes.push(`Counts as your answer to ${list([...new Set(answered.map(({ login }) => `@${login}`))])}, who ${answered.length === 1 ? "sees" : "see"} it.`);
       const tagged = isAnswer ? answered : answering(named, askers);

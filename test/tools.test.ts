@@ -237,6 +237,19 @@ it("leaves a question to the agent that read it, and takes a result for its answ
   expect(await open()).toEqual([]);
 });
 
+it("doesn't take a message that names another one for the answer to who just asked", async () => {
+  await carol.call("check_in", { branch: "wings", doing: "Painting both wings" });
+  await ada.call("check_in", { branch: "tanks" });
+  await bob.call("post_message", { branch: "engine", text: "@ada which pump?" });
+  await ada.call("check_in", { branch: "tanks" });
+  const [{ id }] = await board.sql("SELECT id FROM messages WHERE text = 'Painting both wings'");
+  const { text } = await ada.call("post_message", { branch: "tanks", text: `m${id} I review this one` });
+  expect(text).not.toContain("Counts as your answer");
+  expect(text).toContain("@bob waits for your answer");
+  expect(await board.sql("SELECT name FROM tags WHERE answered = 0")).toEqual([{ name: "ada" }]);
+  expect((await bob.call("check_in", { branch: "engine" })).text).not.toContain("tagged you");
+});
+
 it("takes a reply for the answer to an old question that was only just read", async () => {
   await bob.call("post_message", { branch: "engine", text: "@ada which pump?" });
   await board.sql("UPDATE messages SET at = at - 3600000");
