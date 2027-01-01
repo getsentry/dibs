@@ -2,7 +2,7 @@ import type { Settings } from "../env.ts";
 
 const REQUIRED = ["PUBLIC_URL", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_PRIVATE_KEY", "GITHUB_APP_SLUG"] as const;
 
-const OPTIONAL = ["GITHUB_WEBHOOK_SECRET", "BLOCKED_ACCOUNTS", "BLOCKED_REPOSITORIES", "CLOSED", "CONTACT_URL"] as const;
+const OPTIONAL = ["GITHUB_WEBHOOK_SECRET", "BLOCKED_ACCOUNTS", "BLOCKED_REPOSITORIES", "CLOSED", "CONTACT_URL", "TRUSTED_ORIGINS"] as const;
 
 export interface NodeSettings extends Settings {
   dataFolder: string;

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { sumUp } from "./api.ts";
 import { type Board, NOTE, refusal, type Reply, type Waiting, type Work } from "./board.ts";
 import { type Env, installUrl, type Person } from "./env.ts";
-import { eventsFor, supportsEvents } from "./events.ts";
+import { askedForEvents, type Background, eventsFor, sendEvents } from "./events.ts";
 import type { Remote } from "./host.ts";
 import { clean, repositoryName, shorten } from "./text.ts";
 
@@ -53,7 +53,14 @@ export async function waitForAnswer(board: Remote<Board>, person: Person, waitin
 
 const answer = ({ text, isError }: Reply) => ({ content: [{ type: "text" as const, text }], isError: isError ?? false });
 
-async function askBoard(env: Env, person: Person, asked: string, ask: (board: Remote<Board>) => Promise<Reply>): Promise<Reply> {
+type Tell = (reply: Reply) => Reply;
+
+const tellingOf = (env: Env, inBackground: Background): Tell => (reply) => {
+  if (reply.hasEvents && reply.repository) inBackground(sendEvents(env, reply.repository.id));
+  return reply;
+};
+
+async function askBoard(env: Env, person: Person, asked: string, tell: Tell, ask: (board: Remote<Board>) => Promise<Reply>): Promise<Reply> {
   const name = repositoryName(asked);
   if (!name) return { text: "`repository` has to be the owner and name of a GitHub repository, such as acme/rocket. If this project isn't on GitHub, carry on without dibs.", isError: true };
   const account = env.accountOf(person.id);
@@ -61,7 +68,7 @@ async function askBoard(env: Env, person: Person, asked: string, ask: (board: Re
   if (found === "too_often") return { text: "Your agents called too often. Try again in a minute.", isError: true };
   if (found === "unavailable") return { text: refusal("github_unavailable", installUrl(env)), isError: true };
   if (!found) return { text: refusal("not_installed", installUrl(env)), isError: true };
-  const reply = await ask(env.boardOf(found.id));
+  const reply = tell(await ask(env.boardOf(found.id)));
   if (reply.repository) await account.useRepository(reply.repository.id, reply.repository.name);
   return reply;
 }
@@ -94,8 +101,8 @@ async function describeOthers(env: Env, person: Person, here: number): Promise<s
   return shown.length ? `Your person's other projects, which \`read_channel\` shows:\n${shown.join("\n")}` : "";
 }
 
-async function checkIn(env: Env, person: Person, asked: string, branch: string, work: Work): Promise<Reply> {
-  const reply = await askBoard(env, person, asked, (board) => board.checkIn(person, branch, work));
+async function checkIn(env: Env, person: Person, asked: string, tell: Tell, branch: string, work: Work): Promise<Reply> {
+  const reply = await askBoard(env, person, asked, tell, (board) => board.checkIn(person, branch, work));
   if (reply.isError || !reply.repository) return reply;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<string>((resolve) => (timer = setTimeout(resolve, PATIENCE_MS, "")));
@@ -104,12 +111,14 @@ async function checkIn(env: Env, person: Person, asked: string, branch: string, 
   return others ? { ...reply, text: `${reply.text}\n\n${others}` } : reply;
 }
 
-export function serveTools(request: Request, env: Env, person: Person): Promise<Response> {
-  const ask = async (asked: string, call: (board: Remote<Board>) => Promise<Reply>) => answer(await askBoard(env, person, asked, call));
+export function serveTools(request: Request, env: Env, person: Person, inBackground: Background): Promise<Response> {
+  const tell = tellingOf(env, inBackground);
+  const ask = async (asked: string, call: (board: Remote<Board>) => Promise<Reply>) => answer(await askBoard(env, person, asked, tell, call));
   const copy = request.clone();
   const handler = createMcpHandler(
     async ({ era }) => {
-      const extensions = era === "modern" && (await supportsEvents(copy)) ? [eventsFor(env, person)] : [];
+      const asked = era === "modern" ? await askedForEvents(copy) : undefined;
+      const extensions = asked ? [eventsFor(env, person, asked, inBackground)] : [];
       const server = new McpServer({ name: "dibs", version: "0.0.1" }, { instructions: INSTRUCTIONS, extensions });
       server.registerTool(
         "check_in",
@@ -129,7 +138,7 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
           annotations: { destructiveHint: false, openWorldHint: false },
           _meta: { "antigravity/alwaysLoad": true },
         },
-        async ({ repository, branch, ...work }) => answer(await checkIn(env, person, repository, branch, work)),
+        async ({ repository, branch, ...work }) => answer(await checkIn(env, person, repository, tell, branch, work)),
       );
       server.registerTool(
         "check_out",
@@ -164,7 +173,7 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
         (args) =>
           ask(args.repository, async (board) => {
             const mayWait = args.wait && (await env.accountOf(person.id).mayWait());
-            const reply = await board.postMessage(person, args.branch, args.text, { channel: args.channel, about: args.about, mayWait });
+            const reply = tell(await board.postMessage(person, args.branch, args.text, { channel: args.channel, about: args.about, mayWait }));
             return reply.waiting ? waitForAnswer(board, person, reply.waiting, request.signal) : reply;
           }),
       );

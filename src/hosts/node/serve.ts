@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { nodeWebhookSender } from "@modelcontextprotocol/server/ext/events/node";
 import { Account } from "../../account.ts";
 import { Board } from "../../board.ts";
 import type { Env } from "../../env.ts";
@@ -33,6 +34,7 @@ export async function serve({ dataFolder, address, port, isBehindProxy, ...setti
     accountOf: (person) => accounts.get(person),
     boardOf: (repository) => boards.get(repository),
     isWithinLimit: async (limit, caller) => rateLimits.isWithin(limit, caller),
+    sendWebhook: nodeWebhookSender(),
   });
   const { listen, purgeExpired } = createListener(settings, envOf, { isBehindProxy, files });
   const http = createHttpServer((incoming, outgoing) => void listen(incoming, outgoing));

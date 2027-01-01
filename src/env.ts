@@ -2,6 +2,7 @@ import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import type { Account } from "./account.ts";
 import type { Board } from "./board.ts";
 import type { Limit, Remote } from "./host.ts";
+import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
 
 export interface Settings {
   PUBLIC_URL: string;
@@ -14,6 +15,7 @@ export interface Settings {
   BLOCKED_REPOSITORIES?: string;
   CLOSED?: string;
   CONTACT_URL?: string;
+  TRUSTED_ORIGINS?: string;
 }
 
 export interface Env extends Settings {
@@ -22,6 +24,7 @@ export interface Env extends Settings {
   accountOf(person: number): Remote<Account>;
   boardOf(repository: number): Remote<Board>;
   isWithinLimit(limit: Limit, caller: string): Promise<boolean>;
+  sendWebhook: WebhookSender;
 }
 
 export const credentials = (env: Settings) => ({

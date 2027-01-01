@@ -4,6 +4,7 @@ import { Board as BoardCore } from "../board.ts";
 import type { Env, Settings } from "../env.ts";
 import type { Limit, Remote, Storage } from "../host.ts";
 import { createServer } from "../server.ts";
+import { fetchWebhook } from "./cloudflare_webhook.ts";
 
 interface Bindings extends Settings {
   OAUTH_KV: KVNamespace;
@@ -60,6 +61,7 @@ function envOf(own: Bindings): Env {
     accountOf: (person) => remote(AccountCore, own.ACCOUNT.getByName(String(person)) as any),
     boardOf: (repository) => remote(BoardCore, own.BOARD.getByName(String(repository)) as any),
     isWithinLimit: async (limit, caller) => (await own[RATE_LIMITS[limit]].limit({ key: caller })).success,
+    sendWebhook: fetchWebhook,
   };
 }
 

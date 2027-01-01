@@ -11,4 +11,7 @@ const pool = new pg.Pool({ connectionString, max: 5, idleTimeoutMillis: 5_000, c
 pool.on("error", (error) => console.error("database_connection_lost", error.message));
 const query: Query = async (text, values) => (await pool.query(text, values)).rows;
 
-export default createPostgresListener(settings, query, { dataKey: process.env.DATA_KEY, cleanupSecret: process.env.CRON_SECRET });
+type RequestContext = { get?(): { waitUntil?(work: Promise<unknown>): void } | undefined };
+const keepAlive = (work: Promise<unknown>) => (globalThis as Record<symbol, RequestContext | undefined>)[Symbol.for("@vercel/request-context")]?.get?.()?.waitUntil?.(work);
+
+export default createPostgresListener(settings, query, { dataKey: process.env.DATA_KEY, cleanupSecret: process.env.CRON_SECRET, keepAlive });

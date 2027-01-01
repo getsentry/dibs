@@ -34,7 +34,7 @@ const forApps = (publicUrl: string) => ({
       });
     }
     if (!(await env.isWithinLimit("callers", String(person.id)))) return tooMany("callers");
-    return new URL(request.url).pathname.startsWith(API) ? serveApi(request, env, person) : serveTools(request, env, person);
+    return new URL(request.url).pathname.startsWith(API) ? serveApi(request, env, person) : serveTools(request, env, person, (work) => ctx.waitUntil(work));
   },
 });
 

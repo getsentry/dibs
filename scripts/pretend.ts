@@ -4,7 +4,8 @@ import { REPOSITORY } from "../test/fake_github.ts";
 
 process.env.DIBS_HOST = "node";
 const { signedIn, startBoard } = await import("../test/harness.ts");
-const board = await startBoard();
+const { TRUSTED_ORIGINS = "" } = process.env;
+const board = await startBoard(undefined, { TRUSTED_ORIGINS });
 const account = board.github.account(1001, "ada", true);
 const ada = await signedIn(board, account);
 const bob = await signedIn(board, board.github.account(1002, "bob", true));

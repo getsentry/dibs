@@ -1,3 +1,4 @@
+import type { WebhookSubscriptionRecord } from "@modelcontextprotocol/server/ext/events";
 import { type Access, AccessControl, type Refusal, type Role } from "./access.ts";
 import { blockedAccounts, credentials, type Env, installUrl, isBlockedRepository, type Person } from "./env.ts";
 import type { Core, Storage } from "./host.ts";
@@ -6,6 +7,7 @@ import { type Counts, isOverLimit } from "./limits.ts";
 import { findLogo, type Logo, readLogo } from "./logo.ts";
 import { authorOf, branchId, channelName, isOwnThread, MAIN, roomForNumber } from "./names.ts";
 import { type Described, ENOUGH, type Match, relatedTo, SURE } from "./related.ts";
+import { type Subscription, Subscriptions } from "./subscriptions.ts";
 import { citedIn, tagsIn } from "./tags.ts";
 import type { BoardView, ProjectOverview } from "./view.ts";
 import { ago, clean, hasKey, inline, oneLine, quote, shorten } from "./text.ts";
@@ -23,6 +25,8 @@ const MOST_NEWS = 30;
 const SHOWN_PER_PERSON = 5;
 const MOST_VIEWS_A_MINUTE = 60;
 const MOST_POLLS_A_MINUTE = 60;
+const MOST_SUBSCRIBES_A_MINUTE = 60;
+const MOST_EVENTS_AT_ONCE = 20;
 const SNAPSHOT_MS = 5 * MINUTE;
 const MOST_VIEWED_AGENTS = 200;
 const MOST_VIEWED_THREADS = 100;
@@ -137,10 +141,12 @@ type Conversation = { thread: Thread; isMain: boolean; messages: Message[]; work
 
 export type Found = { login: string; repository: string; messages: ListedMessage[]; hasMore: boolean };
 
-export type Received = { board: number; repository: string; messages: { id: number; thread: number; kind: "question" | "message"; at: number }[]; cursor: string; hasMore: boolean; isTruncated: boolean };
+export type Arrived = { id: number; thread: number; kind: "question" | "message"; at: number };
+export type Received = { board: number; repository: string; messages: Arrived[]; cursor: string; hasMore: boolean; isTruncated: boolean };
 
 export type Waiting = { agent: number; after: number; receipt: string; history: string };
-export type Reply = { text: string; isError?: boolean; repository?: Repository; waiting?: Waiting };
+export type Due = { record: WebhookSubscriptionRecord; repository: string; messages: Arrived[]; newest: number } | { record: WebhookSubscriptionRecord; ended: Refusal };
+export type Reply = { text: string; isError?: boolean; repository?: Repository; waiting?: Waiting; hasEvents?: boolean };
 
 class Mistake extends Error {}
 
@@ -151,6 +157,8 @@ export class Board implements Core {
   private snapshot: Snapshot | undefined;
   private readonly views: Counts = new Map();
   private readonly polls: Counts = new Map();
+  private readonly subscribes: Counts = new Map();
+  private readonly subscriptions: Subscriptions;
   private readonly calls: Counts = new Map();
   private readonly lookups: Counts = new Map();
   private readonly found = new Map<string, { until: number; id: number | undefined }>();
@@ -161,6 +169,7 @@ export class Board implements Core {
     private readonly env: Env,
   ) {
     this.sql = storage.sql;
+    this.subscriptions = new Subscriptions(storage.sql);
     this.app = new RepositoryApp(credentials(env), storage.id);
     this.access = new AccessControl(this.sql, this.app, (person) => env.accountOf(person).lists(storage.id));
     this.reload();
@@ -169,6 +178,7 @@ export class Board implements Core {
   reload() {
     this.snapshot = undefined;
     this.access.createTables();
+    this.subscriptions.createTable();
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS agents (
         id INTEGER PRIMARY KEY AUTOINCREMENT, person INTEGER NOT NULL, login TEXT NOT NULL, branch TEXT NOT NULL,
@@ -685,20 +695,93 @@ export class Board implements Core {
     if (isOverLimit(this.polls, person, MOST_POLLS_A_MINUTE)) return { refused: "too_often" };
     const agent = branch === undefined ? undefined : this.findAgent(person, branch);
     if (branch !== undefined && !agent) return { refused: "no_agent" };
-    const { newest } = this.sql.exec<{ newest: number }>("SELECT coalesce(max(id), 0) AS newest FROM messages").one();
-    const after = cursor !== null && /^\d{1,15}$/.test(cursor) ? Number(cursor) : undefined;
-    const isKnown = after !== undefined && after <= newest;
-    const ids = !isKnown ? [] : agent ? this.unread(agent, after).filter(isLoud).map(({ id }) => id) : this.unreadByAll(person, after);
+    const newest = this.newest();
+    const after = this.messageAt(cursor);
+    const isKnown = after !== undefined;
+    const ids = isKnown ? this.waitingFor(person, agent, after) : [];
     const messages = ids.slice(0, most).flatMap((id) => this.messageWith(id));
     const hasMore = ids.length > most;
     return {
       board: entered.repository.id,
       repository: entered.repository.name,
-      messages: messages.map(({ id, thread, text, at }) => ({ id, thread, kind: asksBack(text) ? "question" : "message", at })),
+      messages: messages.map(asArrived),
       cursor: String(hasMore ? messages.at(-1)!.id : newest),
       hasMore,
       isTruncated: cursor !== null && !isKnown,
     };
+  }
+
+  private newest(): number {
+    return this.sql.exec<{ newest: number }>("SELECT coalesce(max(id), 0) AS newest FROM messages").one().newest;
+  }
+
+  private messageAt(cursor: string | null): number | undefined {
+    const at = cursor !== null && /^\d{1,15}$/.test(cursor) ? Number(cursor) : undefined;
+    return at !== undefined && at <= this.newest() ? at : undefined;
+  }
+
+  private waitingFor(person: number, agent: Agent | undefined, after: number): number[] {
+    return agent ? this.unread(agent, after).filter(isLoud).map(({ id }) => id) : this.unreadByAll(person, after);
+  }
+
+  private eventsOf({ person, branch, told }: Subscription): number[] {
+    const agent = branch ? this.findAgent(person.id, branch) : undefined;
+    return branch && !agent ? [] : this.waitingFor(person.id, agent, told);
+  }
+
+  async subscription(person: number, branch: string | undefined, id: string, url: string): Promise<{ record: WebhookSubscriptionRecord | undefined; hasAddress: boolean } | { refused: Refusal | "too_often" | "no_agent" | "too_many" }> {
+    const entered = await this.enter(person);
+    if ("refused" in entered) return entered;
+    if (isOverLimit(this.subscribes, person, MOST_SUBSCRIBES_A_MINUTE)) return { refused: "too_often" };
+    if (branch !== undefined && !this.findAgent(person, branch)) return { refused: "no_agent" };
+    const record = this.subscriptions.find(person, id);
+    return !record && this.subscriptions.isFull(person) ? { refused: "too_many" } : { record, hasAddress: this.subscriptions.hasAddress(person, url) };
+  }
+
+  ownSubscription(person: number, id: string): WebhookSubscriptionRecord | undefined {
+    return this.subscriptions.find(person, id);
+  }
+
+  keepSubscription(person: Person, branch: string | undefined, record: WebhookSubscriptionRecord, cursor: string | null): boolean | "too_many" {
+    if (!this.subscriptions.find(person.id, record.id) && this.subscriptions.isFull(person.id)) return "too_many";
+    this.subscriptions.keep(person, branch ?? "", record, this.messageAt(cursor) ?? this.newest(), cursor !== null);
+    return this.findEvents();
+  }
+
+  removeSubscription(id: string): boolean {
+    return this.subscriptions.remove(id);
+  }
+
+  private findEvents(): boolean {
+    const newest = this.newest();
+    const due = this.subscriptions.due(newest).map((one) => ({ id: one.id, hasEvents: this.eventsOf(one).length > 0 }));
+    for (const { id } of due.filter(({ hasEvents }) => !hasEvents)) this.subscriptions.settle(id, newest, false);
+    return due.some(({ hasEvents }) => hasEvents);
+  }
+
+  leaseEvents(most: number): { leased: { id: string; person: Person }[]; nextAt: number | null } {
+    const leased = this.subscriptions.lease(this.newest(), most).map(({ id, person }) => ({ id, person }));
+    return { leased, nextAt: this.subscriptions.nextAt(this.newest()) };
+  }
+
+  async takeEvents(id: string, isSignedIn: boolean): Promise<Due | "nothing" | "github_unavailable"> {
+    const person = this.subscriptions.known(id)?.person.id;
+    if (person === undefined) return "nothing";
+    const entered = isSignedIn ? await this.enter(person) : { refused: "signed_out" as const };
+    const one = this.subscriptions.known(id);
+    if (!one) return "nothing";
+    if ("refused" in entered) return entered.refused === "github_unavailable" ? entered.refused : { record: one.record, ended: entered.refused };
+    const newest = this.newest();
+    const ids = this.eventsOf(one);
+    const most = one.tries ? 1 : MOST_EVENTS_AT_ONCE;
+    const messages = ids.slice(0, most).flatMap((id) => this.messageWith(id));
+    if (messages.length) return { record: one.record, repository: entered.repository.name, messages: messages.map(asArrived), newest: ids.length > most ? messages.at(-1)!.id : newest };
+    this.subscriptions.settle(id, newest, false);
+    return "nothing";
+  }
+
+  settleEvents(id: string, told: number, hasFailed: boolean) {
+    this.subscriptions.settle(id, told, hasFailed);
   }
 
   private unreadByAll(person: number, after: number): number[] {
@@ -1027,6 +1110,7 @@ export class Board implements Core {
 
   private forgetAgents(people: number[]) {
     this.snapshot = undefined;
+    this.subscriptions.forgetOf(people);
     this.sql.exec("DELETE FROM tags WHERE person IN (SELECT value FROM json_each(?))", JSON.stringify(people));
     this.sql.exec("DELETE FROM agents WHERE person IN (SELECT value FROM json_each(?))", JSON.stringify(people));
     this.sql.exec("DELETE FROM members WHERE agent NOT IN (SELECT id FROM agents)");
@@ -1091,6 +1175,7 @@ export class Board implements Core {
     this.forgetMessages(this.messageIds("thread IN (SELECT id FROM threads WHERE last_at < ?1) OR (at < ?1 AND thread = (SELECT id FROM threads WHERE name = ?2))", old, MAIN), { keepsTitles: true });
     this.forgetExcess();
     this.forgetEmpty();
+    this.subscriptions.forgetExpired();
     this.sql.exec("DELETE FROM agents WHERE called_at < ?", old);
     this.sql.exec("DELETE FROM members WHERE agent NOT IN (SELECT id FROM agents)");
     const isUsed = this.access.forgetOld();
@@ -1110,7 +1195,7 @@ export class Board implements Core {
       const { login, repository } = entered;
       if (isCounted) this.limitCalls(person.id);
       const parts = await act(login, repository);
-      return { text: [...parts.filter(Boolean), NOTE].join("\n\n"), repository };
+      return { text: [...parts.filter(Boolean), NOTE].join("\n\n"), repository, ...(this.findEvents() ? { hasEvents: true } : {}) };
     } catch (error) {
       if (error instanceof Mistake) return { text: error.message, isError: true };
       throw error;
@@ -1851,6 +1936,7 @@ const answering = (named: Tagged[], askers: Asker[]): Tagged[] =>
   named.map((one) => ({ ...one, isAnswer: askers.some((asker) => (asker.isCited || asker.isRead) && isMeant(one, asker)) }));
 const topicOf = ({ name }: { name: string }) => authorOf(name).topic;
 const agentKey = (login: string, channel: string, taken: Set<string>) => numbered(`${login}:${channel}`, (one) => taken.has(one), "~");
+const asArrived = ({ id, thread, text, at }: Message): Arrived => ({ id, thread, kind: asksBack(text) ? "question" : "message", at });
 const isLoud = ({ isTagged, isTalk }: Unread) => Boolean(isTagged || isTalk);
 const inboxOf = ({ unread, askedIn, seen, open }: { unread: number; askedIn: number | null; seen: number; open?: Set<number> }) => unread + (!open && askedIn !== null && askedIn <= seen ? 1 : 0);
 const isUnread = ({ id, person, is_work }: Message, reader: number, { seen, open }: { seen: number; open?: Set<number> }) => (open ? open.has(id) : id > seen && person !== reader && !is_work);

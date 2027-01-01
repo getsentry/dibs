@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { REPOSITORY } from "./fake_github.ts";
 import { signedIn, startBoard } from "./harness.ts";
+import { Receiver } from "./receiver.ts";
 
 const VERSION = "2026-07-28";
 const EVENTS = "io.modelcontextprotocol/events";
+const SECRET = `whsec_${Buffer.alloc(32, 5).toString("base64")}`;
 
 type One = Awaited<ReturnType<typeof signedIn>>;
 
@@ -12,10 +14,19 @@ let next = 900;
 let ada: One;
 let bob: One;
 
-beforeAll(async () => void (board = await startBoard()), 30_000);
-afterAll(() => board.stop());
+let receiver: Receiver;
+
+beforeAll(async () => {
+  receiver = await Receiver.start();
+  board = await startBoard(undefined, { TRUSTED_ORIGINS: receiver.origin });
+}, 30_000);
+afterAll(async () => {
+  await board.stop();
+  receiver.stop();
+});
 beforeEach(async () => {
-  for (const table of ["messages", "threads", "members", "tags", "delivered", "agents"]) await board.sql(`DELETE FROM ${table}`);
+  for (const table of ["messages", "threads", "members", "tags", "delivered", "agents", "subscriptions"]) await board.sql(`DELETE FROM ${table}`);
+  receiver.reset();
   const mate = (name: string) => signedIn(board, board.github.account(++next, `${name}-${next}`, true));
   [ada, bob] = await Promise.all([mate("ada"), mate("bob")]);
 });
@@ -39,17 +50,20 @@ async function ask(one: One, method: string, params: Record<string, unknown> = {
 }
 
 const poll = async (one: One, args: Record<string, unknown>, cursor: string | null = null, more: Record<string, unknown> = {}) => ask(one, "events/poll", { name: "message.received", arguments: { repository: REPOSITORY, ...args }, cursor, ...more });
+const subscription = (args: Record<string, unknown>, path = "/", secret = SECRET) => ({ name: "message.received", arguments: { repository: REPOSITORY, ...args }, delivery: { mode: "webhook", url: receiver.origin + path, secret } });
+const subscribe = async (one: One, args: Record<string, unknown>, path?: string, secret?: string) => ask(one, "events/subscribe", subscription(args, path, secret));
 const loginOf = (one: One) => one.call("check_in", { branch: "who" }).then(({ text }) => /post as ([\w-]+)/.exec(text)![1]!);
 
 it("offers events only to a client that says it knows them", async () => {
   const known = await ask(ada, "server/discover");
   expect(known.result.capabilities.extensions).toEqual({ [EVENTS]: {} });
   const { result } = await ask(ada, "events/list");
-  expect(result.events.map(({ name, delivery }: any) => [name, delivery])).toEqual([["message.received", ["poll"]]]);
+  expect(result.events.map(({ name, delivery }: any) => [name, delivery])).toEqual([["message.received", ["poll", "webhook"]]]);
   for (const extensions of [null, {}, { "io.modelcontextprotocol/skills": {} }]) {
     expect((await ask(ada, "server/discover", {}, extensions)).result.capabilities.extensions).toBeUndefined();
     expect((await ask(ada, "events/list", {}, extensions)).error.code).toBe(-32601);
     expect((await ask(ada, "events/poll", { name: "message.received", arguments: { repository: REPOSITORY }, cursor: null }, extensions)).error.code).toBe(-32601);
+    expect((await ask(ada, "events/subscribe", subscription({}), extensions)).error.code).toBe(-32601);
   }
   expect(ada.client.getServerCapabilities()?.extensions).toBeUndefined();
 });
@@ -100,4 +114,160 @@ it("refuses who can't see the board, a branch without an agent, and what isn't a
   expect((await poll(ada, { repository: "acme/nothing" })).error).toMatchObject({ code: -32024, message: expect.stringContaining("isn't on dibs, or your person can't push") });
   expect((await poll(ada, { branch: "hoses" })).error).toMatchObject({ code: -32023 });
   expect((await poll(ada, { repository: "rocket" })).error.code).toBe(-32602);
+});
+
+const lastMessage = async () => `m${(await board.sql("SELECT max(id) AS id FROM messages"))[0].id}`;
+
+it("calls the address of whoever a message is for, signed, and nobody else's", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
+  await ada.call("check_in", { branch: "hoses", doing: "Longer hoses" });
+  await bob.call("check_in", { branch: "seats", doing: "Softer seats" });
+  const { result } = await subscribe(ada, { branch: "tanks" }, "/ada");
+  expect(result).toMatchObject({ id: expect.stringMatching(/^sub_/), cursor: null });
+  expect(Date.parse(result.refreshBefore) - Date.now()).toBeGreaterThan(50 * 60_000);
+  expect(receiver.checks).toEqual(["/ada"]);
+  await subscribe(ada, { branch: "hoses" }, "/hoses");
+  await subscribe(bob, {}, "/bob");
+  await bob.call("post_message", { branch: "seats", text: `@${await loginOf(ada)} is the secret valve yours?` });
+  const message = await lastMessage();
+  const [event] = await receiver.events("/ada", 1);
+  expect(event).toMatchObject({ isSigned: true, subscription: result.id, body: { eventId: `42-${message}`, name: "message.received", data: { repository: REPOSITORY, message, kind: "question", branch: "tanks" } } });
+  expect(event!.text).not.toContain("secret");
+  expect(receiver.got("/bob")).toEqual([]);
+  await ada.call("post_message", { branch: "tanks", text: `${message}: yes, it's mine` });
+  expect((await receiver.events("/bob", 1))[0]!.body.data).toEqual({ repository: REPOSITORY, thread: expect.any(String), message: await lastMessage(), kind: "message" });
+});
+
+it("sends a message again that didn't arrive, also after the subscription was renewed", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
+  const { result } = await subscribe(ada, { branch: "tanks" }, "/away");
+  expect((await subscribe(ada, { branch: "tanks" }, "/away")).result.id).toBe(result.id);
+  await board.sql("UPDATE subscriptions SET renewed_at = 0");
+  receiver.status.set("/away", 503);
+  await bob.call("post_message", { branch: "seats", text: `@${await loginOf(ada)} is the valve yours?` });
+  await receiver.events("/away", 1);
+  receiver.status.delete("/away");
+  expect((await subscribe(ada, { branch: "tanks" }, "/away")).result.id).toBe(result.id);
+  const [first, second] = await receiver.events("/away", 2);
+  expect(second!.body.eventId).toBe(first!.body.eventId);
+  expect(receiver.checks).toEqual(["/away"]);
+});
+
+it("sends each message once when several come at the same time", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
+  const login = await loginOf(ada);
+  await subscribe(ada, { branch: "tanks" }, "/busy");
+  await Promise.all(["valve", "pump", "hose", "tap"].map((what, at) => bob.call("post_message", { branch: `seats-${at}`, text: `@${login} is the ${what} yours?` })));
+  const ids = (await receiver.events("/busy", 4)).map(({ body }) => body.eventId);
+  await expect.poll(() => board.sql("SELECT leased_until FROM subscriptions")).toEqual([{ leased_until: 0 }]);
+  expect(receiver.got("/busy")).toHaveLength(4);
+  expect(new Set(ids).size).toBe(4);
+});
+
+it("gives what came since the cursor of a poll, and while a subscription had run out", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
+  const login = await loginOf(ada);
+  const { cursor } = (await poll(ada, { branch: "tanks" })).result;
+  await bob.call("post_message", { branch: "seats", text: `@${login} is the valve yours?` });
+  await ask(ada, "events/subscribe", { ...subscription({ branch: "tanks" }, "/late"), cursor });
+  await receiver.events("/late", 1);
+  await expect.poll(() => board.sql("SELECT leased_until FROM subscriptions")).toEqual([{ leased_until: 0 }]);
+  const past = Date.now() - 1_000;
+  await board.sql("UPDATE subscriptions SET expires_at = ?, record = json_set(record, '$.expiresAt', ?)", past, past);
+  await bob.call("post_message", { branch: "seats", text: `@${login} is the pump yours?` });
+  expect(receiver.got("/late")).toHaveLength(1);
+  await subscribe(ada, { branch: "tanks" }, "/late");
+  expect((await receiver.events("/late", 2)).at(-1)!.body.data.message).toBe(await lastMessage());
+});
+
+it("tries one message first for a new subscription with an old cursor", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
+  const login = await loginOf(ada);
+  const { cursor } = (await poll(ada, { branch: "tanks" })).result;
+  for (const what of ["valve", "pump", "hose"]) await bob.call("post_message", { branch: "seats", text: `@${login} is the ${what} yours?` });
+  receiver.status.set("/old", 503);
+  await ask(ada, "events/subscribe", { ...subscription({ branch: "tanks" }, "/old"), cursor });
+  await receiver.events("/old", 1);
+  await expect.poll(() => board.sql("SELECT leased_until FROM subscriptions")).toEqual([{ leased_until: 0 }]);
+  expect(receiver.got("/old")).toHaveLength(1);
+});
+
+it("doesn't let one person's addresses that don't answer hold up another's", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
+  await bob.call("check_in", { branch: "seats", doing: "Softer seats" });
+  for (const path of ["/stuck/1", "/stuck/2", "/stuck/3", "/stuck/4"]) await subscribe(ada, { branch: "tanks" }, path);
+  await subscribe(bob, { branch: "seats" }, "/free");
+  const [adas, bobs] = [await loginOf(ada), await loginOf(bob)];
+  receiver.isStuck = true;
+  const cleo = await signedIn(board, board.github.account(++next, `cleo-${next}`, true));
+  await cleo.call("post_message", { branch: "wings", text: `@${adas} @${bobs} are the wings yours?` });
+  await receiver.events("/free", 1);
+  expect(receiver.got("/stuck/3")).toEqual([]);
+});
+
+it("ends when the app unsubscribes, and when the address is gone", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
+  const login = await loginOf(ada);
+  await subscribe(ada, { branch: "tanks" }, "/left");
+  expect((await ask(bob, "events/unsubscribe", subscription({ branch: "tanks" }, "/left"))).error.code).toBe(-32023);
+  expect((await ask(ada, "events/unsubscribe", subscription({ branch: "tanks" }, "/left"))).result).toBeDefined();
+  await subscribe(ada, { branch: "tanks" }, "/gone");
+  receiver.status.set("/gone", 410);
+  await bob.call("post_message", { branch: "seats", text: `@${login} is the valve yours?` });
+  await receiver.events("/gone", 1);
+  await expect.poll(() => board.sql("SELECT id FROM subscriptions")).toEqual([]);
+  expect(receiver.got("/left")).toEqual([]);
+});
+
+it("stops with a reason once the person can't see the board, and tells nothing of it", async () => {
+  const account = board.github.account(++next, `cleo-${next}`, true);
+  const cleo = await signedIn(board, account);
+  await cleo.call("check_in", { branch: "wings", doing: "Lighter wings" });
+  const login = await loginOf(cleo);
+  await subscribe(cleo, { branch: "wings" }, "/wings");
+  account.canPush = false;
+  await board.recheckNow();
+  await bob.call("post_message", { branch: "seats", text: `@${login} are the wings yours?` });
+  const [end] = await receiver.events("/wings", 1);
+  expect(end).toMatchObject({ isSigned: true, body: { type: "terminated", error: { code: -32024 } } });
+  await expect.poll(() => board.sql("SELECT id FROM subscriptions")).toEqual([]);
+});
+
+it("refuses an address that doesn't answer the check, one that isn't public, and a board the person can't see", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
+  receiver.isSilent.add("/other");
+  expect((await subscribe(ada, {}, "/other")).error).toBeDefined();
+  const at = async (url: string) => ask(ada, "events/subscribe", { ...subscription({}), delivery: { mode: "webhook", url, secret: SECRET } });
+  expect((await at("http://example.com/hook")).error.code).toBe(-32602);
+  if (process.env.DIBS_HOST !== "cloudflare") expect((await at("https://127.0.0.1:1/hook")).error.data).toMatchObject({ reason: "connection_refused" });
+  expect((await subscribe(ada, { branch: "nobody" })).error.code).toBe(-32023);
+  const before = receiver.checks.length;
+  const stranger = await signedIn(board, board.github.account(++next, `eve-${next}`, false));
+  expect((await subscribe(stranger, {}, "/eve")).error.code).toBe(-32024);
+  expect(receiver.checks).toHaveLength(before);
+  expect(await board.sql("SELECT id FROM subscriptions")).toEqual([]);
+});
+
+it("checks an address once, takes only arguments it knows, and keeps 50 subscriptions for a person", async () => {
+  for (const branch of ["tanks", "hoses"]) {
+    await ada.call("check_in", { branch, doing: `Working on the ${branch}` });
+    expect((await subscribe(ada, { branch }, "/same")).result).toBeDefined();
+  }
+  expect(receiver.checks).toEqual(["/same"]);
+  expect((await subscribe(ada, { branch: "tanks", more: "x" }, "/same")).error.code).toBe(-32602);
+  await board.sql("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 48) INSERT INTO subscriptions (id, person, generation, branch, record, expires_at, told) SELECT 's' || i, person, generation, '', record, expires_at, told FROM n, (SELECT * FROM subscriptions LIMIT 1)");
+  expect((await subscribe(ada, {}, "/same")).error.code).toBe(-32025);
+  expect((await subscribe(ada, { branch: "tanks" }, "/same")).result).toBeDefined();
+});
+
+it("doesn't let renewing skip the wait before the next try", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
+  await subscribe(ada, { branch: "tanks" }, "/down");
+  receiver.status.set("/down", 503);
+  const login = await loginOf(ada);
+  await bob.call("post_message", { branch: "seats", text: `@${login} is the valve yours?` });
+  await receiver.events("/down", 1);
+  await Promise.all(Array.from({ length: 10 }, () => subscribe(ada, { branch: "tanks" }, "/down")));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(receiver.got("/down").length).toBeLessThanOrEqual(2);
 });

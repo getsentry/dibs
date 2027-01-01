@@ -76,6 +76,10 @@ async function startCloudflare(github: FakeGitHub, port: number, settings: Recor
       durableObjects: { BOARD: { className: "Board", useSQLite: true }, ACCOUNT: { className: "Account", useSQLite: true } },
       ratelimits: Object.fromEntries(Object.entries(limits).map(([name, limit], at) => [name.toUpperCase(), { namespace_id: String(at + 1), simple: { limit, period: 60 as const } }])),
       outboundService: async (request) => {
+        if (new URL(request.url).hostname === "127.0.0.1") {
+          const answer = await fetch(request.url, { method: request.method, headers: [...request.headers], body: await request.text() });
+          return new WorkerResponse(await answer.text(), { status: answer.status });
+        }
         const { body, status, location } = await github.answer(request as any);
         return new WorkerResponse(body, { status, headers: { "Content-Type": "application/json", ...(location ? { Location: location } : {}) } });
       },

@@ -1,10 +1,11 @@
 import { timingSafeEqual } from "node:crypto";
+import { nodeWebhookSender } from "@modelcontextprotocol/server/ext/events/node";
 import { Account } from "../../account.ts";
 import { Board } from "../../board.ts";
 import type { Env, Settings } from "../../env.ts";
 import type { Limit } from "../../host.ts";
 import type { PublicFiles } from "../files.ts";
-import { createListener, type Listener } from "../listener.ts";
+import { createListener, type KeepAlive, type Listener } from "../listener.ts";
 import { Encryption } from "./encryption.ts";
 import { PostgresKeyValues } from "./key_values.ts";
 import { PostgresObjects } from "./objects.ts";
@@ -18,9 +19,10 @@ interface Options {
   cleanupSecret?: string | undefined;
   limits?: Record<Limit, number>;
   files?: PublicFiles;
+  keepAlive?: KeepAlive;
 }
 
-export function createPostgresListener(settings: Settings, query: Query, { dataKey, cleanupSecret, limits, files }: Options): Listener["listen"] {
+export function createPostgresListener(settings: Settings, query: Query, { dataKey, cleanupSecret, limits, files, keepAlive }: Options): Listener["listen"] {
   const encryption = new Encryption(dataKey);
   const keyValues = new PostgresKeyValues(query, encryption);
   const rateLimits = new PostgresRateLimits(query, settings.GITHUB_CLIENT_SECRET, limits);
@@ -33,8 +35,9 @@ export function createPostgresListener(settings: Settings, query: Query, { dataK
     accountOf: (person) => accounts.get(person),
     boardOf: (repository) => boards.get(repository),
     isWithinLimit: (limit, caller) => rateLimits.isWithin(limit, caller),
+    sendWebhook: nodeWebhookSender(),
   });
-  const { listen, purgeExpired } = createListener(settings, envOf, { isBehindProxy: true, ...(files ? { files } : {}) });
+  const { listen, purgeExpired } = createListener(settings, envOf, { isBehindProxy: true, ...(files ? { files } : {}), ...(keepAlive ? { keepAlive } : {}) });
   let ready: Promise<void> | undefined;
 
   return async (incoming, outgoing) => {

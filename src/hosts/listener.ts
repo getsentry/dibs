@@ -4,12 +4,14 @@ import { createServer } from "../server.ts";
 import type { PublicFiles } from "./files.ts";
 import { asRequest, send, visitorOf } from "./http.ts";
 
+export type KeepAlive = (work: Promise<unknown>) => void;
+
 export interface Listener {
   listen(incoming: IncomingMessage, outgoing: ServerResponse): Promise<void>;
   purgeExpired(until?: number): Promise<void>;
 }
 
-export function createListener(settings: Settings, envOf: () => Env, { isBehindProxy, files }: { isBehindProxy: boolean; files?: PublicFiles }): Listener {
+export function createListener(settings: Settings, envOf: () => Env, { isBehindProxy, files, keepAlive }: { isBehindProxy: boolean; files?: PublicFiles; keepAlive?: KeepAlive }): Listener {
   const server = createServer(settings.PUBLIC_URL, { readsClientDocuments: false });
   const { protocol } = new URL(settings.PUBLIC_URL);
 
@@ -23,10 +25,15 @@ export function createListener(settings: Settings, envOf: () => Env, { isBehindP
     outgoing.once("close", () => gone.abort());
     const request = await asRequest(incoming, protocol, gone.signal);
     const background: Promise<unknown>[] = [];
-    const context = { props: {}, passThroughOnException() {}, waitUntil: (work: Promise<unknown>) => void background.push(work) };
+    const waitUntil = (work: Promise<unknown>) => {
+      const logged = work.catch((error) => console.error("background_failed", error));
+      background.push(logged);
+      keepAlive?.(logged);
+    };
+    const context = { props: {}, passThroughOnException() {}, waitUntil };
     const response = request instanceof Response ? request : await server.fetch(request, envOf(), context as unknown as ExecutionContext, visitorOf(incoming, isBehindProxy));
     await send(response, outgoing);
-    for (const work of await Promise.allSettled(background)) if (work.status === "rejected") console.error("background_failed", work.reason);
+    await Promise.all(background);
   }
 
   return {
