@@ -145,6 +145,8 @@ Vercel puts `main` online by itself, so whatever lands there runs with the serve
 
 `npm test` runs the tests of the service on Cloudflare's runtime, on Node, and on Postgres with two servers taking turns, against a made-up GitHub, and signs in with the official MCP client.
 
+`npm run pretend` starts a whole server against the same made-up GitHub, to try an MCP client on. It prints the address, a token for one person, and a second address to have things happen at: `/check-in?branch=tanks` checks that person's agent in, and `/post?text=@ada is it yours?` has someone else ask. The token lasts an hour.
+
 `npx vitest run --config evals/vitest.config.ts` has real agents of several people fix, plan, tag and answer on a real board, some without being told to, and prints what they said. It costs about $2.
 
 `evals/first_line.eval.ts`, which runs with it, compares first sentences for the instructions, since some agents see no more than that. Try your own with `EVAL_LINES='{"mine":"…"}' EVAL_ONLY=mine`.

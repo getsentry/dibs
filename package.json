@@ -12,6 +12,7 @@
     "dev": "wrangler dev --var PUBLIC_URL:http://localhost:8787",
     "test": "npm run build --silent > /dev/null && vitest run",
     "check": "tsc --noEmit",
+    "pretend": "node --no-warnings --experimental-transform-types scripts/pretend.ts",
     "start": "node --env-file-if-exists=.dev.vars dist/node.js",
     "deploy": "wrangler deploy",
     "build": "npm run build:cloudflare && npm run build:node && npm run build:vercel",
