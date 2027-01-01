@@ -125,7 +125,7 @@ it("goes on with work that was told in #main, before each job had a thread", asy
   await board.sql("UPDATE messages SET thread = ?", main);
   await board.sql("UPDATE agents SET name = 'ada:' WHERE branch = 'tanks'");
   const { text } = await bob.call("check_in", { branch: "seals", doing: "Finding out why the fuel tanks are leaking" });
-  expect(text).toMatch(/Looks related[^\n]+\n  #main "Welding the fuel tanks[^\n]+ada works on it \(m\d+\), here before you/);
+  expect(text).toMatch(/Looks related[^\n]+\n  #main m\d+ "Welding the fuel tanks[^\n]+ada works on it \(m\d+\), here before you/);
   expect((await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks so they stop leaking" })).isError).toBe(false);
   expect((await ada.call("check_out", { branch: "tanks", result: "Welded, on main" })).text).toMatch(/^Posted in #\S+, and you're off/);
   expect((await bob.call("search", { branch: "seals", query: "welded" })).text).toContain("Welded, on main");

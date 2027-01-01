@@ -1645,8 +1645,8 @@ export class Board implements Core {
     const latest = talk.at(-1);
     const tell = (message: Message, what: string) => `m${message.id} ${authorOf(message.name).login}${this.guestMark(message.person)}${what}, ${ago(message.at, Date.now())}: ${inline(message.text, 300)}.`;
     return [
-      `#${thread.name} ${title},`,
-      workers.length ? `${workers.map((agent) => this.describeStatusOf(agent, self)).join("; ")}.` : `${authorOf(opening.name).login}${this.guestMark(opening.person)}, ${ago(opening.at, Date.now())}.`,
+      `#${thread.name}${one.isMain ? ` m${opening.id}` : ""} ${title},`,
+      workers.length ? `${workers.map((agent) => this.describeStatusOf(agent, self)).join("; ")}.` : `${authorOf(opening.name).login}${this.guestMark(opening.person)}${opening.is_work === DONE ? " finished" : ""}, ${ago(opening.at, Date.now())}.`,
       done && done.id !== opening.id ? tell(done, " finished") : "",
       latest ? `${count(talk.length, "message")} there, latest: ${tell(latest, "")}` : "",
     ].filter(Boolean).join(" ");
