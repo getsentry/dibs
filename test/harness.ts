@@ -329,13 +329,16 @@ export async function signedIn(board: TestBoard, account: Account) {
   return { app, browser, client, call };
 }
 
-export function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => resolve(port));
-    });
-  });
+const PORTS_EACH = 10;
+const FIRST_PORT = 20_000 + (process.pid % 1_200) * PORTS_EACH;
+let ports = 0;
+
+export async function freePort(): Promise<number> {
+  const port = FIRST_PORT + (ports++ % PORTS_EACH);
+  const server = createServer();
+  const isFree = await new Promise<boolean>((resolve) => server.once("error", () => resolve(false)).listen(port, "127.0.0.1", () => resolve(true)));
+  if (!isFree) return freePort();
+  server.close();
+  await once(server, "close");
+  return port;
 }
