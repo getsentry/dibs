@@ -10,7 +10,7 @@ export async function startAgent({ url, person, project, prompt, allowed, budget
   const { access_token: token } = (person.app as any).tokens();
   const config = JSON.stringify({ mcpServers: { dibs: { type: "http", url: `${url}/mcp`, headers: { Authorization: `Bearer ${token}`, ...(baggage ? { baggage } : {}) } } } });
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !NOT_PASSED_ON.test(key)));
-  const model = process.env.EVAL_MODEL ?? "claude-sonnet-5-6";
+  const model = process.env.EVAL_MODEL ?? "claude-opus-5-6";
   const options = ["--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--mcp-config", config, "--setting-sources", "project", "--no-session-persistence", "--model", model, "--max-budget-usd", String(budget)];
   const child = spawn("claude", ["-p", prompt, ...options, "--allowedTools", ...allowed], {
     cwd: project,
