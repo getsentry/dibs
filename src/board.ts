@@ -152,7 +152,7 @@ export type ListedMessage = Omit<BoardView["threads"][number]["messages"][number
 
 type Tagged = { id: number; login: string; agent?: Agent; picked?: number; isAnswer?: boolean };
 
-type Asker = Tagged & { message: number; thread: number; isCited: boolean; isRead: boolean; isJustRead: boolean };
+type Asker = Tagged & { message: number; question: number | null; thread: number; isCited: boolean; isRead: boolean; isJustRead: boolean };
 
 export type Work = { doing?: string; channel?: string; touches?: string[]; also?: string[]; clear?: string[] };
 
@@ -605,6 +605,7 @@ export class Board implements Core {
       const isForAnother = !cited.length && citedIn(words).length > 0;
       const answered = named.length || isForAnother ? [] : cited.length ? cited : askers.length === 1 && askers[0]!.isJustRead && isHere(askers[0]!) ? askers : [];
       const isAnswer = answered.length > 0;
+      const open = askers.filter(({ question }) => question !== null);
       if (isAnswer) notes.push(countsAsAnswer(answered));
       const writers = named.length ? [] : this.writersOf(agent, citedIn(words), answered);
       notes.push(...goesToWriters(writers));
@@ -622,9 +623,9 @@ export class Board implements Core {
         `Sent in ${this.describeThread(id)}${known || isMain ? "" : `, a new thread${isOpener ? ". Your work goes there from now on" : ""}`}.`,
         reached.length ? `${list([...new Set(reached.map((one) => addressOf(one.name)))])} ${reached.length === 1 ? "works" : "work"} there and see${reached.length === 1 ? "s" : ""} it.` : "",
         ...notes,
-        askers.length && !isAnswer && !named.length ? `${list([...new Set(askers.map(({ login }) => `@${login}`))])} ${askers.length === 1 ? "waits" : "wait"} for your answer. If this was one, name the message it answers in your next one, such as m${askers[0]!.message}.` : "",
-        ...[...Map.groupBy(askers.filter((asker) => !asker.isCited && !(asker.isRead && isHere(asker)) && named.some((one) => isMeant(one, asker))), ({ login }) => login)].map(([login, open]) => {
-          const messages = list(open.map(({ message }) => `m${message}`));
+        open.length && !isAnswer && !named.length ? `${list([...new Set(open.map(({ login }) => `@${login}`))])} ${open.length === 1 ? "waits" : "wait"} for your answer. If this was one, name the message it answers in your next one, such as m${open[0]!.question}.` : "",
+        ...[...Map.groupBy(open.filter((asker) => !asker.isCited && !(asker.isRead && isHere(asker)) && named.some((one) => isMeant(one, asker))), ({ login }) => login)].map(([login, theirs]) => {
+          const messages = list(theirs.map(({ question }) => `m${question}`));
           return `@${login} still waits for an answer to ${messages}. If this was it, name ${messages} in your next message.`;
         }),
         related,
@@ -646,8 +647,8 @@ export class Board implements Core {
 
   private askersOf(agent: Agent, thread: number | undefined, cited: number[]): Asker[] {
     const asked = this.sql
-      .exec<{ agent: number; person: number; name: string; thread: number; message: number; is_cited: number; read_at: number | null }>(
-        `SELECT messages.agent, messages.person, messages.name, messages.thread, max(messages.id) AS message, max(messages.id IN (SELECT value FROM json_each(?6))) AS is_cited,
+      .exec<{ agent: number; person: number; name: string; thread: number; message: number; question: number | null; is_cited: number; read_at: number | null }>(
+        `SELECT messages.agent, messages.person, messages.name, messages.thread, max(messages.id) AS message, max(CASE WHEN ${ASKS} THEN messages.id END) AS question, max(messages.id IN (SELECT value FROM json_each(?6))) AS is_cited,
            max(CASE WHEN delivered.is_reminder = 0 AND delivered.is_partial = 0 THEN delivered.at END) AS read_at
          FROM tags JOIN messages ON messages.id = tags.message LEFT JOIN delivered ON delivered.message = messages.id AND delivered.agent = ?2
          WHERE tags.answered = 0 AND tags.person = ?1 AND messages.agent != ?2
@@ -663,12 +664,13 @@ export class Board implements Core {
       )
       .toArray();
     const agents = new Map(this.agents().map((one) => [one.id, one]));
-    return asked.map(({ agent, person, name, thread, message, is_cited, read_at }) => ({
+    return asked.map(({ agent, person, name, thread, message, question, is_cited, read_at }) => ({
       id: person,
       login: authorOf(name).login,
       agent: agents.get(agent),
       isAnswer: true,
       message,
+      question,
       thread,
       isCited: is_cited > 0,
       isRead: read_at !== null,

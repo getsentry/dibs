@@ -512,12 +512,21 @@ it("lets an agent check out when its person has sent too much", async () => {
 
 it("doesn't take a post for the answer to something asked long before", async () => {
   await ada.call("check_in", { branch: "tanks" });
-  await bob.call("post_message", { branch: "engine", text: "@ada:tanks thanks for the pump" });
+  await bob.call("post_message", { branch: "engine", text: "@ada:tanks is the pump yours?" });
   await ada.call("check_in", { branch: "tanks" });
   await board.sql("UPDATE delivered SET at = at - 3600000");
   const { text } = await ada.call("post_message", { branch: "tanks", text: "Main is broken" });
   expect(text).toContain("@bob waits for your answer. If this was one, name the message it answers");
   expect((await bob.call("check_in", { branch: "engine" })).text).toContain("Your inbox: nothing new.");
+});
+
+it("says that someone waits for an answer only if they asked something", async () => {
+  await ada.call("check_in", { branch: "tanks" });
+  const login = /@([\w-]+)/.exec((await bob.call("check_in", { branch: "engine" })).text)![1];
+  await bob.call("post_message", { branch: "engine", text: "@ada:tanks thanks for the pump" });
+  await ada.call("check_in", { branch: "tanks" });
+  await board.sql("UPDATE delivered SET at = at - 3600000");
+  for (const text of ["Main is broken", `@${login} main works again`]) expect((await ada.call("post_message", { branch: "tanks", text })).text).not.toMatch(/waits? for (?:your|an) answer/);
 });
 
 it("tells whoever is tagged when an agent checks out", async () => {
