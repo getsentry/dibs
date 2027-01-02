@@ -111,8 +111,9 @@ class Game {
     return readers.length > 0 && !named ? true : readers.some(({ name }) => [named, holder, ...had].some((agent) => agent?.address === name.split(":")[0]));
   }
 
-  private isOpen({ message, person, isClosed, mayBeClosed }: Tag): boolean {
-    return !isClosed && (!mayBeClosed || this.database.exec("SELECT 1 FROM tags WHERE message = ? AND person = ? AND answered = 0", message, person).toArray().length > 0);
+  private isOpen({ message, person, named, isClosed, mayBeClosed }: Tag): boolean {
+    const name = named ? `${named.address}:%` : LOGINS[person - 1]!;
+    return !isClosed && (!mayBeClosed || this.database.exec("SELECT 1 FROM tags WHERE message = ? AND name LIKE ? AND answered = 0", message, name).toArray().length > 0);
   }
 
   private handOver(): { tag: Tag; heir: Agent }[] {
