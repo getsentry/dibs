@@ -120,13 +120,14 @@ class Game {
   private handOver(): { tag: Tag; heir: Agent }[] {
     const isLeft = (tag: Tag) => !this.ownerOf(tag) && Date.now() - tag.at < DAY;
     return this.tags.filter(isLeft).flatMap((tag) => {
-      const owner = tag.holder ?? tag.named;
-      if (!owner || !this.agents.includes(owner) || tag.left.has(owner)) return [];
+      const last = tag.holder ?? tag.named;
+      const owner = [last, tag.named].find((agent) => agent && this.agents.includes(agent));
+      if (!last || !owner || tag.left.has(last)) return [];
       const isRead = this.isRead(tag);
       if (tag.isQuestion ? !this.isOpen(tag) : isRead || tag.isClosed) return [];
       const isItsTurn = !isRead && !tag.had.has(owner) && this.isListening(owner);
       const heir = isItsTurn ? owner : this.heirOf(tag, owner);
-      if (!isItsTurn) tag.left.add(owner);
+      if (!isItsTurn) tag.left.add(last);
       if (!heir) return [];
       tag.had.add(heir);
       if (!this.isHere(heir)) heir.expectedUntil = Date.now() + EXPECTED_MS;
