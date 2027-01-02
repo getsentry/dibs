@@ -130,6 +130,19 @@ it("tells a thread only what its latest agent can read, once it moved to another
   expect(await moved("check_in", { branch: "hoses" })).toContain("is the valve yours?");
 });
 
+it("tells a thread that works on two branches what's for either", async () => {
+  const thread = listener("both");
+  const both = as(ada, "both");
+  const old = / as @([\w/-]+),/.exec(await both("check_in", { branch: "hoses", doing: "Longer hoses" }))![1]!;
+  const name = / as @([\w/-]+),/.exec(await both("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }))![1]!;
+  for (const [asked, branch] of [[old, "hoses"], [name, "tanks"]] as const) {
+    const { cursor } = await thread();
+    await bob.call("post_message", { branch: "seats", text: `@${asked} is the valve yours?` });
+    expect((await thread(cursor)).events).toMatchObject([{ data: { kind: "question", agent: asked, branch } }]);
+    expect(await both("check_in", { branch })).toContain("is the valve yours?");
+  }
+});
+
 it("calls the address of a thread that subscribed before it checked in", async () => {
   await ask(ada, "events/subscribe", subscription({ branch: "tanks" }, "/early"), undefined, "gen_ai.conversation.id=early");
   const name = / as @([\w/-]+),/.exec(await as(ada, "early")("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }))![1]!;

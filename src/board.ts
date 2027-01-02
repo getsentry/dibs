@@ -947,8 +947,9 @@ export class Board implements Core {
 
   private describeArrived({ id, thread, text, at }: Message, person: number, readers: Agent[] | undefined): Omit<Arrived, "before"> {
     if (!readers) return { id, thread, kind: asksBack(text) ? "question" : "message", at };
-    const asked = this.sql.exec<Agent>("SELECT agents.* FROM tags JOIN agents ON agents.id = coalesce(tags.agent, tags.picked) WHERE tags.message = ? AND tags.person = ?", id, person).toArray()[0];
-    const agent = readers.length === 1 ? readers[0] : (readers.find(({ id }) => id === asked?.id) ?? asked ?? readers[0]);
+    const holds = (reader: Agent) => this.unread(reader, id - 1).some((one) => one.id === id);
+    const asked = () => this.sql.exec<Agent>("SELECT agents.* FROM tags JOIN agents ON agents.id = coalesce(tags.agent, tags.picked) WHERE tags.message = ? AND tags.person = ?", id, person).toArray()[0];
+    const agent = readers.length > 1 ? (readers.find(holds) ?? readers[0]) : (readers[0] ?? asked());
     return { id, thread, kind: asksBack(text) ? "question" : "message", at, ...(agent ? { agent: addressOf(agent.name), branch: agent.branch } : {}) };
   }
 
@@ -1444,8 +1445,9 @@ export class Board implements Core {
   private agentsOn(caller: Caller, branch: string): Agent[] {
     const newest = this.findAgent(caller, branch);
     if (caller.session) {
-      const latest = this.latestOf(caller.id, caller.session) ?? newest;
-      return latest ? [latest] : [];
+      const latest = this.latestOf(caller.id, caller.session);
+      if (!latest) return newest ? [newest] : [];
+      return [latest, ...this.siblingsOf(latest).filter(({ session }) => session === caller.session)];
     }
     if (!newest) return [];
     const others = this.sql.exec<Agent>("SELECT * FROM agents WHERE person = ? AND branch = ? AND id != ? AND called_at > ? AND finished_at = 0", caller.id, newest.branch, newest.id, Date.now() - DAY).toArray();
