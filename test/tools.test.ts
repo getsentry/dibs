@@ -203,6 +203,25 @@ it("finds a part of a longer name, also with other words", async () => {
   expect((await bob.call("search", { query: "pump pressure config seats" })).text).toContain("loadFuelpumpSettings");
 });
 
+it("finds the closest finished work among hundreds, and lists more only for other work", async () => {
+  await ada.call("check_in", { branch: "ladder", doing: "Ladder for the hatch" });
+  await ada.call("check_out", { branch: "ladder", result: "The hinge moved to the hatch frame" });
+  await board.sql("WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300) INSERT INTO messages (thread, agent, person, name, text, at, is_work) SELECT thread, agent, person, name, 'Painted valve ' || i, at, is_work FROM messages, n WHERE text LIKE 'The hinge moved%'");
+  const { text } = await bob.call("check_in", { branch: "door", doing: "Quieter hinge" });
+  expect(text).toMatch(/Finished in the last day[^\n]+\n  #t\d+ m\d+ ada finished, just now: "The hinge moved/);
+  expect(text).toContain("and 296 more, which `search` finds");
+  expect((await bob.call("check_in", { branch: "door", doing: "Quieter hinge" })).text).not.toContain("Finished in the last day");
+  expect((await bob.call("check_in", { branch: "door", doing: "Counting the astronauts' oxygen bottles" })).text).toContain("Finished in the last day");
+});
+
+it("finds a whole word before a longer one that has it inside", async () => {
+  await ada.call("check_in", { branch: "help", doing: "Support for supporters: support desk, support mail, support phone" });
+  await ada.call("check_in", { branch: "sockets", doing: "Choosing the port that the engine's computer listens on, and telling the crew about it" });
+  const { text } = await bob.call("search", { query: "port" });
+  expect(text.indexOf("Choosing the port")).toBeGreaterThan(-1);
+  expect(text.indexOf("Support for supporters")).toBeGreaterThan(text.indexOf("Choosing the port"));
+});
+
 it("takes an agent off the list when it checks out, and tells everyone what came of it", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Bigger tanks" });
   expect((await ada.call("check_out", { branch: "tanks", result: "Bigger tanks are on main" })).text).toMatch(/^Posted in #t\d+, and you're off/);

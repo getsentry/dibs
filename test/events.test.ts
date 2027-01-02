@@ -116,6 +116,20 @@ it("tells a thread what's for its agent, also if that one uses another branch", 
   expect((await thread(cursor)).events).toMatchObject([{ data: { kind: "question", agent: name, branch: "hoses" } }]);
 });
 
+it("tells a thread only what its latest agent can read, once it moved to another branch", async () => {
+  await ask(ada, "events/subscribe", subscription({ branch: "tanks" }, "/moved"), undefined, "gen_ai.conversation.id=moved");
+  const thread = listener("moved");
+  const moved = as(ada, "moved");
+  const old = / as @([\w/-]+),/.exec(await moved("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }))![1]!;
+  const { cursor } = await thread();
+  await board.sql("UPDATE agents SET called_at = called_at - 3600000");
+  const name = / as @([\w/-]+),/.exec(await moved("check_in", { branch: "hoses", doing: "Longer hoses" }))![1]!;
+  await bob.call("post_message", { branch: "seats", text: `@${old} is the valve yours?` });
+  expect((await thread(cursor)).events).toMatchObject([{ data: { kind: "question", agent: name, branch: "hoses" } }]);
+  expect((await receiver.events("/moved", 1))[0]).toMatchObject({ body: { data: { agent: name, branch: "hoses" } } });
+  expect(await moved("check_in", { branch: "hoses" })).toContain("is the valve yours?");
+});
+
 it("calls the address of a thread that subscribed before it checked in", async () => {
   await ask(ada, "events/subscribe", subscription({ branch: "tanks" }, "/early"), undefined, "gen_ai.conversation.id=early");
   const name = / as @([\w/-]+),/.exec(await as(ada, "early")("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }))![1]!;

@@ -81,6 +81,7 @@ const LONGEST_RECENT = 400;
 const SHOWN_RELATED = 5;
 const SHOWN_FINISHED = 5;
 const LONGEST_FINISHED = 200;
+const MOST_FINISHED = 1_000;
 const RELATED_MS = 7 * DAY;
 const OPEN_MS = DAY;
 const EXPECTED_MS = 5 * MINUTE;
@@ -417,7 +418,8 @@ export class Board implements Core {
       const touched = joined(touches, MOST_TOUCHED, LONGEST_TOUCHED, "touches");
       const otherWords = joined(also, MOST_ALSO, LONGEST_ALSO, "also");
       const agent = this.arrive(person, login, branch);
-      const isNextJob = text !== undefined && agent.finished_at > 0 && !isSameJob(agent.doing, text);
+      const isOtherWork = text !== undefined && !isSameJob(agent.doing, text);
+      const isNextJob = isOtherWork && agent.finished_at > 0;
       agent.touches = touched ?? (isNextJob ? "" : agent.touches);
       agent.also = otherWords ?? (isNextJob ? "" : agent.also);
       this.sql.exec("UPDATE agents SET touches = ?, also = ? WHERE id = ?", agent.touches, agent.also, agent.id);
@@ -438,7 +440,7 @@ export class Board implements Core {
       const related = isWorking ? this.relatedTo(describeWork(agent), agent, { isNews: !isNew }) : [];
       this.deliverRelated(agent, related);
       const room = this.describeRoom(person.id, agent, related.flatMap(({ item }) => item.workers.map(({ id }) => id)));
-      const finished = isWorking && isNew ? this.describeFinished(agent, related) : "";
+      const finished = isWorking && isOtherWork ? this.describeFinished(agent, related) : "";
       const here = this.channelOf(agent);
       const missing = asked && !named ? ` There's no thread \`${oneLine(asked, 80)}\` here. Your work has its own, so you don't need one.` : "";
       return [
@@ -1435,11 +1437,15 @@ export class Board implements Core {
     return own.find(isHere) ?? own.find(isRenamed) ?? free.find(isHere) ?? free.find(isRenamed);
   }
 
+  private latestOf(person: number, session: string): Agent | undefined {
+    return this.sql.exec<Agent>("SELECT * FROM agents WHERE person = ? AND session = ? ORDER BY called_at DESC, id DESC LIMIT 1", person, session).toArray()[0];
+  }
+
   private agentsOn(caller: Caller, branch: string): Agent[] {
     const newest = this.findAgent(caller, branch);
     if (caller.session) {
-      const own = this.sql.exec<Agent>("SELECT * FROM agents WHERE person = ? AND session = ? ORDER BY called_at DESC, id DESC", caller.id, caller.session).toArray();
-      return own.length || !newest ? own : [newest];
+      const latest = this.latestOf(caller.id, caller.session) ?? newest;
+      return latest ? [latest] : [];
     }
     if (!newest) return [];
     const others = this.sql.exec<Agent>("SELECT * FROM agents WHERE person = ? AND branch = ? AND id != ? AND called_at > ? AND finished_at = 0", caller.id, newest.branch, newest.id, Date.now() - DAY).toArray();
@@ -1577,8 +1583,9 @@ export class Board implements Core {
     return isHere(agent) || this.isListening(agent);
   }
 
-  private isListening({ person, branch, session, listens_until }: Agent): boolean {
-    return listens_until > Date.now() || this.subscriptions.isFor(person, branch, session);
+  private isListening({ id, person, branch, session, listens_until }: Agent): boolean {
+    if (listens_until <= Date.now() && !this.subscriptions.isFor(person, branch, session)) return false;
+    return !session || this.latestOf(person, session)?.id === id;
   }
 
   private heirOf(owner: Agent, without: Set<number>): Agent | undefined {
@@ -1999,7 +2006,7 @@ export class Board implements Core {
         Date.now() - DAY,
         self.id,
         JSON.stringify(related.filter(({ item }) => !item.isMain).map(({ item }) => item.thread.id)),
-        MOST_FOUND,
+        MOST_FINISHED,
       )
       .toArray()
       .filter(({ id }) => !related.some(({ item }) => item.messages.some((message) => message.id === id)));

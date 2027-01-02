@@ -63,7 +63,7 @@ const withoutParts = (words: string[]): string[] => words.filter((word) => !word
 
 function partOf(key: string, terms: Map<string, Term>): Term | undefined {
   if (key.length < SHORTEST_PART || key.startsWith("=")) return undefined;
-  for (const [longer, { word, weight }] of terms) if (longer.includes(key)) return { word, weight: weight * PART_WEIGHT };
+  for (const [longer, { word, weight }] of terms) if (longer.includes(key)) return { word, weight: Math.min(1, weight) * PART_WEIGHT };
   return undefined;
 }
 
@@ -72,22 +72,22 @@ export function relatedTo<Of>(wanted: Described, items: Of[], describe: (item: O
   const asked = [...termsOf(wanted)];
   const known = items.map((item) => {
     const terms = termsOf(describe(item));
-    return { item, terms, length: [...terms.values()].reduce((sum, { weight }) => sum + weight, 0) };
+    return { item, found: asked.map(([key]) => findIn(terms, key)), length: [...terms.values()].reduce((sum, { weight }) => sum + weight, 0) };
   });
   const usual = known.reduce((sum, { length }) => sum + length, 0) / (known.length || 1) || 1;
-  const rarity = new Map(asked.map(([key]) => {
-    const uses = known.filter(({ terms }) => findIn(terms, key)).length;
+  const rarity = new Map(asked.map(([key], at) => {
+    const uses = known.filter(({ found }) => found[at]).length;
     return [key, Math.log(1 + (known.length + BACKGROUND - uses + 0.5) / (uses + 0.5))];
   }));
   const possible = asked.reduce((sum, [key, { weight }]) => sum + Math.min(1, weight) * rarity.get(key)!, 0);
   const least = enough * Math.min(1, Math.max(LEAST, SHARE * possible) / ENOUGH);
   return known
-    .map(({ item, terms, length }) => {
-      const shared = asked.flatMap(([key, { weight }]) => {
-        const found = findIn(terms, key);
-        if (!found) return [];
-        const common = (found.weight * (SATURATION + 1)) / (found.weight + SATURATION * (1 - LENGTH_PENALTY + (LENGTH_PENALTY * length) / usual));
-        return { word: found.word, score: Math.min(1, weight) * (key.startsWith("=") ? EXACT_WEIGHT : 1) * rarity.get(key)! * common };
+    .map(({ item, found, length }) => {
+      const shared = asked.flatMap(([key, { weight }], at) => {
+        const one = found[at];
+        if (!one) return [];
+        const common = (one.weight * (SATURATION + 1)) / (one.weight + SATURATION * (1 - LENGTH_PENALTY + (LENGTH_PENALTY * length) / usual));
+        return { word: one.word, score: Math.min(1, weight) * (key.startsWith("=") ? EXACT_WEIGHT : 1) * rarity.get(key)! * common };
       });
       return { item, score: shared.reduce((sum, { score }) => sum + score, 0), shared: withoutParts([...new Set(shared.sort((a, b) => b.score - a.score).map(({ word }) => word))]) };
     })
