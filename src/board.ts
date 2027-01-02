@@ -1260,6 +1260,7 @@ export class Board implements Core {
     this.snapshot = undefined;
     this.subscriptions.forgetOf(people);
     for (const table of ["tags", "handovers"]) this.sql.exec(`DELETE FROM ${table} WHERE person IN (SELECT value FROM json_each(?))`, JSON.stringify(people));
+    this.sql.exec("DELETE FROM delivered WHERE agent IN (SELECT id FROM agents WHERE person IN (SELECT value FROM json_each(?)))", JSON.stringify(people));
     this.sql.exec("DELETE FROM agents WHERE person IN (SELECT value FROM json_each(?))", JSON.stringify(people));
     this.sql.exec("DELETE FROM members WHERE agent NOT IN (SELECT id FROM agents)");
   }
@@ -1288,8 +1289,7 @@ export class Board implements Core {
     this.snapshot = undefined;
     this.sql.exec("DELETE FROM threads WHERE name != ? AND NOT EXISTS (SELECT 1 FROM messages WHERE thread = threads.id)", MAIN);
     this.sql.exec("DELETE FROM members WHERE thread NOT IN (SELECT id FROM threads)");
-    for (const table of ["tags", "handovers"]) this.sql.exec(`DELETE FROM ${table} WHERE message NOT IN (SELECT id FROM messages)`);
-    this.sql.exec("DELETE FROM delivered WHERE message NOT IN (SELECT id FROM messages) OR agent NOT IN (SELECT id FROM agents)");
+    for (const table of ["tags", "handovers", "delivered"]) this.sql.exec(`DELETE FROM ${table} WHERE message NOT IN (SELECT id FROM messages)`);
   }
 
   private forgetExcess() {

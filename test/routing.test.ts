@@ -362,13 +362,13 @@ class Game {
     await this.act(agent, `clears m${message}`, () => this.board.checkIn(this.caller(agent), agent.branch, { clear: [`m${message}`] }));
   }
 
-  private forgetOne() {
+  private async forgetOne() {
     const old = this.agents.filter((agent) => Date.now() - agent.calledAt > 3 * HOUR);
     if (!old.length || this.agents.length < 5) return;
     const agent = this.random.one(old);
     this.agents.splice(this.agents.indexOf(agent), 1);
     this.database.exec("DELETE FROM agents WHERE name LIKE ? || ':%'", agent.address);
-    for (const table of ["members", "delivered"]) this.database.exec(`DELETE FROM ${table} WHERE agent NOT IN (SELECT id FROM agents)`);
+    await this.board.alarm();
     this.log.push(`${new Date().toISOString().slice(5, 19)} ${agent.address} is deleted`);
   }
 
@@ -388,7 +388,7 @@ class Game {
       else if (move < 52) await this.say(agent, true);
       else if (move < 56) await this.clear(agent);
       else if (move < 62) await this.act(agent, "reads", () => this.board.read(this.caller(agent), this.said.length ? `t${this.random.one(this.said).thread}` : "main", agent.branch));
-      else if (move < 64) this.forgetOne();
+      else if (move < 64) await this.forgetOne();
       else if (move < 68) await this.act(agent, "searches", () => this.board.search(this.caller(agent), this.random.one(JOBS), agent.branch));
       else await this.checkIn(agent, this.random.chance(0.3) ? this.random.one(JOBS) : undefined);
     }

@@ -216,3 +216,18 @@ it("doesn't pass on again what the next agent read before hand-overs were kept",
   boardIn(database).board.keepSubscription({ id: 2, generation: 1 }, undefined, { id: "sub", url: "https://x.example", expiresAt: now + 1_000 } as never, null);
   expect(handovers()).toEqual([{ message: 1, was: 1, agent: 2 }, { message: 2, was: 1, agent: 3 }]);
 });
+
+it("doesn't pass on again what an agent read that's forgotten since", async () => {
+  const database = new MemoryDatabase();
+  const { board } = boardIn(database);
+  const now = Date.now();
+  say(database, "The valve is red.", now);
+  for (const [id, name, branch] of [[1, "ada/sonic:", "tanks"], [3, "ada/mario:", "space/launch"]] as const)
+    database.exec("INSERT INTO agents (id, person, login, branch, name, called_at, arrived_after, finished_at) VALUES (?, 1, 'ada', ?, ?, ?, 0, ?)", id, branch, name, now, id === 1 ? now : 0);
+  database.exec("INSERT INTO tags (message, person, agent, picked, name) VALUES (1, 1, 1, 2, 'ada/sonic:')");
+  database.exec("INSERT INTO handovers (message, person, name, was, agent, at) VALUES (1, 1, 'ada/sonic:', 1, 2, ?)", now);
+  database.exec("INSERT INTO delivered (agent, message, at) VALUES (2, 1, ?)", now);
+  await board.alarm();
+  board.keepSubscription({ id: 2, generation: 1 }, undefined, { id: "sub", url: "https://x.example", expiresAt: now + 1_000 } as never, null);
+  expect(database.exec("SELECT was, agent FROM handovers").toArray()).toEqual([{ was: 1, agent: 2 }]);
+});
