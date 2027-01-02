@@ -40,7 +40,7 @@ export class Subscriptions {
   }
 
   isFor(person: number, branch: string, session: string): boolean {
-    return this.sql.exec("SELECT 1 FROM subscriptions WHERE person = ? AND branch = ? AND session IN ('', ?) AND expires_at > ? LIMIT 1", person, branch, session, Date.now()).toArray().length > 0;
+    return this.sql.exec("SELECT 1 FROM subscriptions WHERE person = ?1 AND ((branch = ?2 AND session IN ('', ?3)) OR (branch != '' AND ?3 != '' AND session = ?3)) AND expires_at > ?4 LIMIT 1", person, branch, session, Date.now()).toArray().length > 0;
   }
 
   isFull(person: number): boolean {

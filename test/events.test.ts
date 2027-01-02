@@ -108,6 +108,14 @@ it("lets a thread listen before it checks in, and tells each one on a branch onl
   expect((await other(otherBegan.cursor)).events).toEqual([]);
 });
 
+it("tells a thread what's for its agent, also if that one uses another branch", async () => {
+  const thread = listener("roaming");
+  const { cursor } = await thread();
+  const name = / as @([\w/-]+),/.exec(await as(ada, "roaming")("check_in", { branch: "hoses", doing: "Longer hoses" }))![1]!;
+  await bob.call("post_message", { branch: "seats", text: `@${name} is the valve yours?` });
+  expect((await thread(cursor)).events).toMatchObject([{ data: { kind: "question", agent: name, branch: "hoses" } }]);
+});
+
 it("calls the address of a thread that subscribed before it checked in", async () => {
   await ask(ada, "events/subscribe", subscription({ branch: "tanks" }, "/early"), undefined, "gen_ai.conversation.id=early");
   const name = / as @([\w/-]+),/.exec(await as(ada, "early")("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }))![1]!;

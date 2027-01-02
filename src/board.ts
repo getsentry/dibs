@@ -1437,7 +1437,11 @@ export class Board implements Core {
 
   private agentsOn(caller: Caller, branch: string): Agent[] {
     const newest = this.findAgent(caller, branch);
-    if (!newest || caller.session) return newest ? [newest] : [];
+    if (caller.session) {
+      const own = this.sql.exec<Agent>("SELECT * FROM agents WHERE person = ? AND session = ? ORDER BY called_at DESC, id DESC", caller.id, caller.session).toArray();
+      return own.length || !newest ? own : [newest];
+    }
+    if (!newest) return [];
     const others = this.sql.exec<Agent>("SELECT * FROM agents WHERE person = ? AND branch = ? AND id != ? AND called_at > ? AND finished_at = 0", caller.id, newest.branch, newest.id, Date.now() - DAY).toArray();
     return [newest, ...others];
   }
