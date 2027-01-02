@@ -1305,6 +1305,7 @@ export class Board implements Core {
     this.sql.exec("DELETE FROM threads WHERE name != ? AND NOT EXISTS (SELECT 1 FROM messages WHERE thread = threads.id)", MAIN);
     this.sql.exec("DELETE FROM members WHERE thread NOT IN (SELECT id FROM threads)");
     for (const table of ["tags", "handovers", "delivered"]) this.sql.exec(`DELETE FROM ${table} WHERE message NOT IN (SELECT id FROM messages)`);
+    this.sql.exec("DELETE FROM delivered WHERE is_partial = 1 AND agent NOT IN (SELECT id FROM agents)");
   }
 
   private forgetExcess() {
