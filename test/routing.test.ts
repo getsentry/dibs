@@ -160,7 +160,9 @@ class Game {
     const shown = new Set([...reply.text.matchAll(/^ *m(\d+) [^\n]*:\n  \| /gm)].map(([, id]) => Number(id)));
     const inInbox = [...reply.text.matchAll(/^  m(\d+) \S+(?: tagged (?:you|\S+(?:, \S+)* \(gone, so it's yours\)))?, [^\n]*:\n  \| /gm)].map(([, id]) => Number(id));
     const tagged = new Set([...reply.text.matchAll(/^  m(\d+) \S+ tagged (?:you|\S+(?:, \S+)* \(gone, so it's yours\)), [^\n]*:\n  \| /gm)].map(([, id]) => Number(id)));
-    const reminded = new Set([...reply.text.matchAll(/^  m(\d+) in #[\w-]+, /gm)].map(([, id]) => Number(id)));
+    const remindedIn = (text: string) => new Set([...text.matchAll(/^  m(\d+) in #[\w-]+, /gm)].map(([, id]) => Number(id)));
+    const reminded = remindedIn(reply.text);
+    const claimed = new Set([...tagged, ...remindedIn(reply.text.replace(/^Before you stop, .*(?:\n.+)*/, ""))]);
     const hasMore = /There's more: call `check_in` again/.test(reply.text);
     const hasMoreReminders = /^  and \d+ more$/m.test(reply.text);
     for (const id of inInbox) {
@@ -185,7 +187,7 @@ class Game {
       const holdsStill = tag.holder !== agent && this.isHere(tag.holder);
       const takes = tag.named !== agent || agent.isFinished || isLast;
       const isIts = owner === agent || (!owner && mayClaim(tag));
-      if ((!owner || (isLast && owner === agent && !holdsStill)) && takes && (tagged.has(tag.message) || reminded.has(tag.message))) {
+      if ((!owner || (isLast && owner === agent && !holdsStill)) && takes && claimed.has(tag.message)) {
         if (tag.holder && tag.holder !== agent) this.seen.handedOver++;
         tag.holder = agent;
       }
