@@ -146,7 +146,7 @@ class Game {
     }
   }
 
-  private async act(agent: Agent, what: string, call: () => Promise<Reply>, isLast = false, settle: (reply: Reply) => void = () => {}): Promise<Reply> {
+  private async act(agent: Agent, what: string, call: () => Promise<Reply>, isLast = false, settle: (reply: Reply) => void = () => {}, startsWork = false): Promise<Reply> {
     this.arrive(agent);
     const handed = this.handOver();
     const owners = new Map(this.tags.map((tag) => [tag, this.ownerOf(tag)]));
@@ -196,20 +196,20 @@ class Game {
       this.check(reply.isError || hasMore || shown.has(id), () => `${agent.address} should see m${id} in its thread`);
       if (shown.has(id)) waitsFor.delete(agent);
     }
+    if (startsWork && !reply.isError) agent.isFinished = false;
     if (!isLast) await this.tellHeirs([...handed, ...this.handOver()], agent);
     return reply;
   }
 
   private async checkIn(agent: Agent, doing?: string) {
     for (let text = "There's more", times = 0; text.includes("There's more") && times < 9; times++) {
-      const reply = await this.act(agent, `checks in${doing ? ` to ${doing}` : ""}`, () => this.board.checkIn(this.caller(agent), agent.branch, doing && !times ? { doing } : {}));
+      const reply = await this.act(agent, `checks in${doing ? ` to ${doing}` : ""}`, () => this.board.checkIn(this.caller(agent), agent.branch, doing && !times ? { doing } : {}), false, undefined, doing !== undefined);
       text = reply.text;
       if (reply.isError) return;
       const address = / as @(\S+?),/.exec(text)![1]!;
       this.check(!agent.address || agent.address === address, () => `${agent.address} is now ${address}`);
       this.check(!this.agents.some((other) => other !== agent && other.address === address), () => `two agents are ${address}`);
       agent.address = address;
-      if (doing) agent.isFinished = false;
     }
   }
 
