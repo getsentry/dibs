@@ -10,14 +10,16 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const HERE_MS = 30 * MINUTE;
 const LEFT_MS = 3 * HOUR;
+const EXPECTED_MS = 5 * MINUTE;
+const LISTENS_MS = 20 * MINUTE;
 const GAMES = Number(process.env.ROUTING_GAMES ?? 20);
 const FIRST = Number(process.env.ROUTING_SEED ?? 1);
 const MOVES = 120;
 const LOGINS = ["ada", "bob", "cy"];
 const JOBS = ["Make the login faster", "Fix the crash on start", "Write the docs of the sandbox", "Move the cache to disk", "Draw the icons again", "Test the payments", "Plan the release", "Look at the slow search"];
 
-type Agent = { person: number; login: string; branch: string; session?: string; address: string; calledAt: number; isFinished: boolean; cursor: string; seen: Set<number> };
-type Tag = { message: number; by: Agent; person: number; named?: Agent; goesTo?: Agent; at: number; isQuestion: boolean; isClosed: boolean; mayBeClosed: boolean; reached: Set<Agent>; holder?: Agent };
+type Agent = { person: number; login: string; branch: string; session?: string; address: string; calledAt: number; isFinished: boolean; cursor: string; seen: Set<number>; parent?: string; told: Set<number>; toldAt: Map<string, number>; listensUntil: number; expectedUntil: number };
+type Tag = { message: number; by: Agent; person: number; named?: Agent; goesTo?: Agent; at: number; isQuestion: boolean; isClosed: boolean; mayBeClosed: boolean; reached: Set<Agent>; holder?: Agent; had: Set<Agent>; left: Set<Agent> };
 type Said = { id: number; by: Agent; thread: number; waitsFor: Set<Agent> };
 
 function randomFrom(seed: number) {
@@ -55,7 +57,7 @@ class Game {
   private readonly said: Said[] = [];
   private readonly log: string[] = [];
   private joined = 0;
-  readonly seen = { tags: 0, toOne: 0, handedOver: 0, answers: 0, events: 0 };
+  readonly seen = { tags: 0, toOne: 0, handedOver: 0, passedUp: 0, answers: 0, events: 0 };
 
   constructor(readonly seed: number) {
     this.random = randomFrom(seed);
@@ -67,7 +69,7 @@ class Game {
 
   private fail(what: string): never {
     const message = /\bm(\d+)/.exec(what)?.[1];
-    const tags = message ? this.database.exec("SELECT * FROM tags WHERE message = ?", Number(message)).toArray() : [];
+    const tags = message ? ["tags", "handovers"].flatMap((table) => this.database.exec(`SELECT * FROM ${table} WHERE message = ?`, Number(message)).toArray()) : [];
     throw new Error(`Game ${this.seed}: ${what}\n${tags.map((tag) => JSON.stringify(tag)).join("\n")}\n${this.log.slice(-400).join("\n")}`);
   }
 
@@ -75,28 +77,86 @@ class Game {
     if (!isSo) this.fail(what());
   }
 
-  private isHere(agent: Agent | undefined): agent is Agent {
-    return agent !== undefined && !agent.isFinished && Date.now() - agent.calledAt < HERE_MS;
+  private isHere(agent: Agent | undefined): boolean {
+    return agent !== undefined && ((!agent.isFinished && Date.now() - agent.calledAt < HERE_MS) || agent.expectedUntil > Date.now());
   }
 
-  private caller({ person, session }: Agent) {
-    return { id: person, generation: 1, ...(session ? { session } : {}) };
+  private caller({ person, session, parent }: Agent) {
+    return { id: person, generation: 1, ...(session ? { session } : {}), ...(parent ? { parent } : {}) };
   }
 
   private ownerOf({ named, holder }: Tag): Agent | undefined {
     return [named, holder].find((agent) => this.isHere(agent));
   }
 
+  private isListening(agent: Agent): boolean {
+    return agent.listensUntil > Date.now();
+  }
+
+  private heirOf(tag: Tag, owner: Agent): Agent | undefined {
+    const canTake = (agent: Agent) => ![tag.by, tag.named, owner, ...tag.had].includes(agent) && (this.isHere(agent) || this.isListening(agent));
+    for (let child: Agent | undefined = owner, met = new Set<Agent>(); child !== undefined && child.parent !== undefined && !met.has(child); ) {
+      met.add(child);
+      const { parent }: Agent = child;
+      const above: Agent | undefined = this.agents.find((agent) => agent.person === owner.person && agent.session === parent);
+      if (above && canTake(above)) return above;
+      child = above;
+    }
+    const byLastCall = this.agents.filter((agent) => agent.person === owner.person && agent.branch.startsWith("coordinator/")).sort((a, b) => b.calledAt - a.calledAt);
+    return byLastCall.find(canTake);
+  }
+
+  private isRead({ message, person, named, holder, had }: Tag): boolean {
+    const readers = this.database.exec<{ name: string }>("SELECT name FROM delivered JOIN agents ON agents.id = delivered.agent WHERE message = ? AND person = ? AND is_partial = 0", message, person).toArray();
+    return readers.length > 0 && !named ? true : readers.some(({ name }) => [named, holder, ...had].some((agent) => agent?.address === name.split(":")[0]));
+  }
+
+  private handOver(): { tag: Tag; heir: Agent }[] {
+    const isLeft = (tag: Tag) => !this.ownerOf(tag) && Date.now() - tag.at < DAY;
+    return this.tags.filter(isLeft).flatMap((tag) => {
+      const owner = tag.holder ?? tag.named;
+      if (!owner || !this.agents.includes(owner) || tag.left.has(owner)) return [];
+      const isOpen = !tag.isClosed && (!tag.mayBeClosed || this.database.exec("SELECT 1 FROM tags WHERE message = ? AND person = ? AND answered = 0", tag.message, tag.person).toArray().length > 0);
+      const isRead = this.isRead(tag);
+      if (tag.isQuestion ? !isOpen : isRead || tag.isClosed) return [];
+      const isItsTurn = !isRead && !tag.had.has(owner) && this.isListening(owner);
+      const heir = isItsTurn ? owner : this.heirOf(tag, owner);
+      if (!isItsTurn) tag.left.add(owner);
+      if (!heir) return [];
+      tag.had.add(heir);
+      if (!this.isHere(heir)) heir.expectedUntil = Date.now() + EXPECTED_MS;
+      if (isItsTurn) return [];
+      tag.holder = heir;
+      this.seen.passedUp++;
+      return [{ tag, heir }];
+    });
+  }
+
+  private arrive(agent: Agent) {
+    agent.calledAt = Date.now();
+    agent.expectedUntil = agent.expectedUntil > Date.now() ? Date.now() + HERE_MS : 0;
+  }
+
+  private async tellHeirs(handed: { tag: Tag; heir: Agent }[], caller: Agent) {
+    for (const { tag, heir } of handed.filter((one) => one.heir !== caller && one.tag.holder === one.heir)) {
+      const hasRead = this.database.exec("SELECT 1 FROM delivered JOIN agents ON agents.id = delivered.agent WHERE message = ? AND name LIKE ? || ':%' AND is_partial = 0", tag.message, heir.address).toArray().length > 0;
+      await this.eventsFor(heir);
+      if (hasRead && !tag.isQuestion) continue;
+      this.check(heir.told.has(tag.message), () => `no event tells ${heir.address} that m${tag.message} is its now`);
+    }
+  }
+
   private async act(agent: Agent, what: string, call: () => Promise<Reply>, isLast = false, settle: (reply: Reply) => void = () => {}): Promise<Reply> {
+    this.arrive(agent);
+    const handed = this.handOver();
     const owners = new Map(this.tags.map((tag) => [tag, this.ownerOf(tag)]));
     const mayClaim = ({ by }: Tag) => !agent.isFinished || !this.agents.some((other) => other !== agent && other !== by && other.person === agent.person && this.isHere(other));
     const reply = await call();
     this.log.push(`${new Date().toISOString().slice(5, 19)} ${agent.address || agent.branch} ${what}\n      ${reply.text.replaceAll("\n", "\n      ")}`);
-    agent.calledAt = Date.now();
     if (!reply.isError) settle(reply);
     const shown = new Set([...reply.text.matchAll(/^ *m(\d+) [^\n]*:\n  \| /gm)].map(([, id]) => Number(id)));
-    const inInbox = [...reply.text.matchAll(/^  m(\d+) \S+(?: tagged you)?, [^\n]*:\n  \| /gm)].map(([, id]) => Number(id));
-    const tagged = new Set([...reply.text.matchAll(/^  m(\d+) \S+ tagged you, [^\n]*:\n  \| /gm)].map(([, id]) => Number(id)));
+    const inInbox = [...reply.text.matchAll(/^  m(\d+) \S+(?: tagged (?:you|\S+(?:, \S+)* \(gone, so it's yours\)))?, [^\n]*:\n  \| /gm)].map(([, id]) => Number(id));
+    const tagged = new Set([...reply.text.matchAll(/^  m(\d+) \S+ tagged (?:you|\S+(?:, \S+)* \(gone, so it's yours\)), [^\n]*:\n  \| /gm)].map(([, id]) => Number(id)));
     const reminded = new Set([...reply.text.matchAll(/^  m(\d+) in #[\w-]+, /gm)].map(([, id]) => Number(id)));
     const hasMore = /There's more: call `check_in` again/.test(reply.text);
     const hasMoreReminders = /^  and \d+ more$/m.test(reply.text);
@@ -136,6 +196,7 @@ class Game {
       this.check(reply.isError || hasMore || shown.has(id), () => `${agent.address} should see m${id} in its thread`);
       if (shown.has(id)) waitsFor.delete(agent);
     }
+    if (!isLast) await this.tellHeirs([...handed, ...this.handOver()], agent);
     return reply;
   }
 
@@ -160,7 +221,9 @@ class Game {
     const shared = sharesBranch ? this.random.one(mine) : undefined;
     const branch = shared?.session ? shared.branch : this.random.chance(0.15) ? `coordinator/all-${at}` : `work/job-${at}`;
     const session = shared?.session || this.random.chance(0.6) ? `session${at}` : undefined;
-    const agent: Agent = { person, login: LOGINS[person - 1]!, branch, session, address: "", calledAt: 0, isFinished: false, cursor: String(this.newest()), seen: new Set() };
+    const parents = mine.flatMap((one) => one.session ?? []);
+    const parent = session && parents.length && this.random.chance(0.5) ? this.random.one(parents) : undefined;
+    const agent: Agent = { person, login: LOGINS[person - 1]!, branch, session, address: "", calledAt: 0, isFinished: false, cursor: `${this.newest()}-${this.database.exec<{ newest: number }>("SELECT coalesce(max(id), 0) AS newest FROM handovers").one().newest}`, seen: new Set(), told: new Set(), toldAt: new Map(), listensUntil: 0, expectedUntil: 0, ...(parent ? { parent } : {}) };
     this.agents.push(agent);
     await this.checkIn(agent, this.random.chance(0.8) ? this.random.one(JOBS) : undefined);
   }
@@ -169,11 +232,31 @@ class Game {
     return this.database.exec<{ newest: number }>("SELECT coalesce(max(id), 0) AS newest FROM messages").one().newest;
   }
 
-  private async eventsFor(agent: Agent): Promise<number[]> {
-    const got = await this.board.received(this.caller(agent), agent.branch, agent.cursor, 50);
-    if ("refused" in got) this.fail(`${agent.address} gets no events: ${got.refused}`);
-    agent.cursor = got.cursor;
-    return got.messages.map(({ id }) => id);
+  private async eventsFor(agent: Agent) {
+    const handed = this.handOver();
+    const most = this.random.chance(0.5) ? 1 : 50;
+    const ask = async () => {
+      const got = await this.board.received(this.caller(agent), agent.branch, agent.cursor, most);
+      if ("refused" in got) this.fail(`${agent.address} gets no events: ${got.refused}`);
+      agent.cursor = got.cursor;
+      return got;
+    };
+    const messages = [];
+    for (let hasMore = true; hasMore; ) {
+      const got = await ask();
+      messages.push(...got.messages);
+      hasMore = got.hasMore;
+    }
+    if ((agent.isFinished || Date.now() - agent.calledAt > HERE_MS - 5 * MINUTE) && agent.listensUntil < Date.now() + LISTENS_MS / 2) agent.listensUntil = Date.now() + LISTENS_MS;
+    for (const { id, handover } of messages) {
+      const event = `m${id}-${handover ?? ""}`;
+      const madeAt = handover ? this.database.exec<{ at: number }>("SELECT at FROM handovers WHERE id = ?", handover).one().at : Infinity;
+      this.check(!agent.toldAt.has(event) && !(madeAt < (agent.toldAt.get(`m${id}-`) ?? 0)), () => `${agent.address} is told twice about m${id}`);
+      agent.toldAt.set(event, Date.now());
+      agent.told.add(id);
+      this.check(!handover || this.tags.some((tag) => tag.message === id && tag.holder === agent), () => `${agent.address} is told that m${id} is its now, and it isn't`);
+    }
+    await this.tellHeirs(handed.filter(({ heir }) => heir !== agent), agent);
   }
 
   private async say(agent: Agent, isLast = false) {
@@ -190,12 +273,12 @@ class Game {
     const about = !isLast && !channel && this.random.chance(0.1) ? "Something else" : undefined;
     const before = this.newest();
     const closing = this.tags.filter((tag) => tag.person === agent.person && !tag.isClosed && !tag.mayBeClosed && tag.by !== agent && cited.includes(tag.message));
-    const isToWriter = ({ by }: Tag) => (!named.length && !plain.length) || named.includes(by) || plain.includes(by.login);
+    const isToWriter = ({ by }: Tag) => (!named.length && !plain.length) || named.some((one) => one === by || (one.person === by.person && !this.agents.includes(by))) || plain.includes(by.login);
     const answers = closing.filter((tag) => isToWriter(tag) && (!this.isHere(tag.named) || tag.named === agent));
     const citedWriters = new Set(this.said.filter((one) => cited.includes(one.id)).map(({ by }) => by));
     const settle = ({ text }: Reply) => {
       for (const tag of this.tags.filter((one) => one.person === agent.person && one.by !== agent)) {
-        if (answers.includes(tag) || (cited.includes(tag.message) && tag.mayBeClosed && isToWriter(tag))) tag.isClosed = true;
+        if (answers.includes(tag) || (cited.includes(tag.message) && tag.mayBeClosed && isToWriter(tag) && (!this.isHere(tag.named) || tag.named === agent))) tag.isClosed = true;
         else if (tag.reached.has(agent) && !citedWriters.has(tag.by) && (named.includes(tag.by) || plain.includes(tag.by.login) || /Counts as your answer/.test(text))) tag.mayBeClosed = true;
       }
     };
@@ -209,14 +292,14 @@ class Game {
     this.check(id === before + 1, () => `${agent.address} sent ${id - before} messages at once`);
     const { thread } = this.database.exec<{ thread: number }>("SELECT thread FROM messages WHERE id = ?", id).one();
     const writers = (person: number) => [...new Set(this.said.filter((one) => cited.includes(one.id) && one.by.person === person && one.by !== agent && this.agents.includes(one.by)).map(({ by }) => by))];
-    const reached = new Map<string, Omit<Tag, "message" | "by" | "at" | "isQuestion" | "isClosed" | "mayBeClosed" | "reached">>();
+    const reached = new Map<string, Omit<Tag, "message" | "by" | "at" | "isQuestion" | "isClosed" | "mayBeClosed" | "reached" | "had" | "left">>();
     for (const one of named) reached.set(one.address, { person: one.person, named: one });
     const goesToOne = (login: string) => {
       const person = LOGINS.indexOf(login) + 1;
       const line = reply.text.split("\n").find((text) => text.startsWith(`@${login}: `)) ?? this.fail(`${agent.address} isn't told who gets what's for @${login}`);
       const to = /goes to @(\S+\/[\w-]+)/.exec(line)?.[1];
       const goesTo = to ? (this.agents.find(({ address }) => address === to) ?? this.fail(`nobody is ${to}`)) : undefined;
-      const here = this.agents.filter((one) => one.person === person && one !== agent && this.isHere(one));
+      const here = this.agents.filter((one) => one.person === person && one !== agent && (this.isHere(one) || (!one.isFinished && this.isListening(one))));
       const isAnswer = / who wrote to you there/.test(line);
       this.check(!goesTo || isAnswer || here.includes(goesTo), () => `@${login} goes to ${to}, who isn't here`);
       this.check(!here.length || !/not here now/.test(line), () => `@${login} is here`);
@@ -243,25 +326,25 @@ class Game {
     if (answers.length) this.seen.answers++;
     const followers = this.agents.filter((one) => one !== agent && thread !== 1 && this.said.some(({ by, thread: where }) => by === one && where === thread));
     this.said.push({ id, by: agent, thread, waitsFor: new Set(isLast ? [] : followers) });
-    const made = [...reached.values()].map((one): Tag => ({ ...one, message: id, by: agent, at: Date.now(), isQuestion, isClosed: false, mayBeClosed: false, reached: new Set() }));
+    const made = [...reached.values()].map((one): Tag => ({ ...one, message: id, by: agent, at: Date.now(), isQuestion, isClosed: false, mayBeClosed: false, reached: new Set(), had: new Set(), left: new Set() }));
     this.tags.push(...made);
     this.seen.tags += made.length;
+    if (isLast) Object.assign(agent, { isFinished: true, listensUntil: 0, expectedUntil: 0 });
+    const handed = this.handOver();
+    if (isLast) for (const tag of this.tags) if (tag.holder === agent && tag.isQuestion) tag.holder = undefined;
+    await this.tellHeirs(handed, agent);
     for (const person of new Set(made.map((tag) => tag.person))) {
       const mine = made.filter((tag) => tag.person === person);
       const theirs = followers.filter((one) => one.person === person);
       const isLeftBehind = theirs.length > 0 && theirs.every((one) => Date.now() - one.calledAt >= LEFT_MS);
       for (const other of this.agents.filter((one) => one.person === person && one !== agent && this.isHere(one)).slice(0, 6)) {
         const isFor = mine.some((tag) => tag.named === other || this.ownerOf(tag) === other);
-        const events = await this.eventsFor(other);
-        this.check(!isFor || events.includes(id), () => `no event tells ${other.address} about m${id}`);
+        await this.eventsFor(other);
+        this.check(!isFor || other.told.has(id), () => `no event tells ${other.address} about m${id}`);
         const mayHear = isFor || isLeftBehind || this.said.at(-1)!.waitsFor.has(other) || mine.some((tag) => !this.ownerOf(tag));
-        this.check(mayHear || !events.includes(id), () => `an event tells ${other.address} about m${id}, which isn't for it`);
+        this.check(mayHear || !other.told.has(id), () => `an event tells ${other.address} about m${id}, which isn't for it`);
         if (isFor) this.seen.events++;
       }
-    }
-    if (isLast) {
-      agent.isFinished = true;
-      for (const tag of this.tags) if (tag.holder === agent) tag.holder = undefined;
     }
   }
 
@@ -317,7 +400,7 @@ class Game {
 }
 
 it("gets every message to the right agent, once, whatever agents do", async () => {
-  const total = { tags: 0, toOne: 0, handedOver: 0, answers: 0, events: 0 };
+  const total = { tags: 0, toOne: 0, handedOver: 0, passedUp: 0, answers: 0, events: 0 };
   const failures: string[] = [];
   for (let seed = FIRST; seed < FIRST + GAMES; seed++) {
     const game = new Game(seed);

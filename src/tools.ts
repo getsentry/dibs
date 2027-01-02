@@ -114,7 +114,7 @@ async function checkIn(env: Env, person: Caller, asked: string, tell: Tell, bran
 
 export async function serveTools(request: Request, env: Env, { id, generation }: Person, inBackground: Background): Promise<Response> {
   const body: unknown = await request.clone().json().catch(() => undefined);
-  const person: Caller = { id, generation, session: await sessionOf(request, body) };
+  const person: Caller = { id, generation, ...(await sessionOf(request, body)) };
   const tell = tellingOf(env, inBackground);
   const ask = async (asked: string, call: (board: Remote<Board>) => Promise<Reply>) => answer(await askBoard(env, person, asked, tell, call));
   const handler = createMcpHandler(

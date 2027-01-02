@@ -33,7 +33,7 @@ it("keeps nothing in memory for a subscription once it was answered, or its even
     keepSubscription: async (_: Person, __: string, kept: unknown) => ((record = kept), false),
     removeSubscription: async () => true,
     leaseEvents: async () => ({ leased: left-- > 0 ? [{ id: record.id, person }] : [], nextAt: null }),
-    takeEvents: async () => ({ record, repository: "acme/rocket", messages: [{ id: 3, thread: 1, kind: "question", at: 0 }], newest: 4 }),
+    takeEvents: async () => ({ record, repository: "acme/rocket", messages: [{ id: 3, thread: 1, kind: "question", at: 0 }], until: { message: 4, handover: 0 } }),
     settleEvents: async (...values: unknown[]) => void settled.push(values),
   };
   const env = {
@@ -53,7 +53,7 @@ it("keeps nothing in memory for a subscription once it was answered, or its even
   await Promise.all(background);
   expect(longTimers()).toBe(0);
   await sendEvents(env, 42);
-  expect(settled).toEqual([[record.id, 4, false]]);
+  expect(settled).toEqual([[record.id, { message: 4, handover: 0 }, false]]);
   expect(sent.map((body) => JSON.parse(body).type ?? JSON.parse(body).eventId)).toEqual(["verification", "42-m3"]);
   expect(longTimers()).toBe(0);
 });

@@ -25,7 +25,7 @@ afterAll(async () => {
   receiver.stop();
 });
 beforeEach(async () => {
-  for (const table of ["messages", "threads", "members", "tags", "delivered", "agents", "subscriptions"]) await board.sql(`DELETE FROM ${table}`);
+  for (const table of ["messages", "threads", "members", "tags", "delivered", "handovers", "agents", "subscriptions"]) await board.sql(`DELETE FROM ${table}`);
   receiver.reset();
   const mate = (name: string) => signedIn(board, board.github.account(++next, `${name}-${next}`, true));
   [ada, bob] = await Promise.all([mate("ada"), mate("bob")]);
@@ -288,4 +288,136 @@ it("doesn't let renewing skip the wait before the next try", async () => {
   await Promise.all(Array.from({ length: 10 }, () => subscribe(ada, { branch: "tanks" }, "/down")));
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(receiver.got("/down").length).toBeLessThanOrEqual(2);
+});
+
+const as = (one: One, session: string, parent?: string) => async (name: string, args: Record<string, unknown>) =>
+  ((await one.client.callTool({ name, arguments: { repository: REPOSITORY, ...args }, _meta: { baggage: `gen_ai.conversation.id=${session}${parent ? `,gen_ai.conversation.parent_id=${parent}` : ""}` } })) as any).content[0].text as string;
+const nameIn = (text: string) => / as @([\w-]+\/[a-z0-9-]+),/.exec(text)![1]!;
+const quiet = (agent: string, minutes = 31) => board.sql("UPDATE agents SET called_at = called_at - ? WHERE name LIKE ? || ':%'", minutes * 60_000, agent);
+
+it("tells the parent of an agent that checked out what that one was asked, and not its other agents", async () => {
+  const [parent, child, other] = [as(ada, "parent"), as(ada, "child", "parent"), as(ada, "other")];
+  await parent("check_in", { branch: "ship", doing: "Planning the ship" });
+  const addressed = nameIn(await child("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }));
+  await other("check_in", { branch: "seats", doing: "Softer seats" });
+  const start = (await poll(ada, { branch: "ship" })).result.cursor;
+  const begun = (await poll(ada, { branch: "seats" })).result.cursor;
+  await bob.call("post_message", { branch: "wings", text: `@${addressed} which valve do the tanks use?` });
+  const asked = (await poll(ada, { branch: "ship" }, start)).result.cursor;
+  for (const cursor of [start, asked]) expect((await poll(ada, { branch: "ship" }, cursor)).result.events).toEqual([]);
+  expect(await child("check_out", { branch: "tanks", result: "Welded them" })).toMatch(/tagged you[^]*which valve/);
+  const { result } = await poll(ada, { branch: "ship" }, asked);
+  expect(result.events).toMatchObject([{ eventId: expect.stringMatching(/^42-m\d+-h\d+$/), data: { kind: "question", branch: "ship", was_for: addressed } }]);
+  expect((await poll(ada, { branch: "seats" }, begun)).result.events).toEqual([]);
+  expect((await poll(ada, {}, begun)).result.events).toEqual([]);
+  expect((await poll(ada, { branch: "ship" }, result.cursor)).result.events).toEqual([]);
+  expect(await other("check_in", { branch: "seats" })).not.toContain("which valve do the tanks use?\n");
+  expect(await parent("check_in", { branch: "ship" })).toContain(`tagged ${addressed} (gone, so it's yours)`);
+  expect((await poll(ada, { branch: "ship" }, start)).result.events).toEqual([]);
+});
+
+it("calls the address of a parent that's quiet when its child is asked, keeps the message for it, and then gives it to the next one", async () => {
+  const [parent, child, other] = [as(ada, "parent"), as(ada, "child", "parent"), as(ada, "other")];
+  const above = nameIn(await parent("check_in", { branch: "ship", doing: "Planning the ship" }));
+  const addressed = nameIn(await child("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }));
+  await child("check_out", { branch: "tanks", result: "Welded them" });
+  await ask(ada, "events/subscribe", subscription({ branch: "ship" }, "/ship"), undefined, "gen_ai.conversation.id=parent");
+  await quiet(above);
+  const sent = (await bob.call("post_message", { branch: "wings", text: `@${addressed} which valve do the tanks use?` })).named;
+  expect(sent).toContain(`so @${above} on "Planning the ship" gets it instead.`);
+  expect((await receiver.events("/ship", 1))[0]!.body.data).toMatchObject({ kind: "question", agent: above, branch: "ship", was_for: addressed });
+  expect(await other("check_in", { branch: "seats", doing: "Softer seats" })).toContain("Your inbox: nothing new.");
+  await board.sql("UPDATE agents SET expected_until = 1 WHERE expected_until > 0");
+  expect(await other("check_in", { branch: "seats" })).toContain(`tagged ${addressed} (gone, so it's yours)`);
+});
+
+it("goes up until someone is there, then to whoever coordinates, and tells the person's app if nobody is", async () => {
+  const [top, middle, child, all] = [as(ada, "top"), as(ada, "middle", "top"), as(ada, "child", "middle"), as(ada, "all")];
+  const first = nameIn(await top("check_in", { branch: "ship", doing: "Planning the ship" }));
+  const second = nameIn(await middle("check_in", { branch: "engine", doing: "Building the engine" }));
+  const third = nameIn(await child("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }));
+  const fourth = nameIn(await all("check_in", { branch: "space/launch", doing: "Handing out the launch" }));
+  const { cursor } = (await poll(ada, {})).result;
+  await quiet(second);
+  await bob.call("post_message", { branch: "wings", text: `@${third} which valve do the tanks use?` });
+  await child("check_in", { branch: "tanks" });
+  const holder = async () => (await board.sql("SELECT agents.name FROM tags LEFT JOIN agents ON agents.id = tags.picked"))[0].name?.split(":")[0];
+  for (const [gone, next] of [[third, first], [first, fourth], [fourth, fourth]] as const) {
+    await quiet(gone);
+    await bob.call("check_in", { branch: "wings" });
+    expect(await holder()).toBe(next);
+  }
+  expect((await poll(ada, {}, cursor)).result.events).toMatchObject([{ data: { kind: "question", was_for: third } }]);
+});
+
+it("hands over no message that was answered, or that asks nothing and was read", async () => {
+  const [parent, child] = [as(ada, "parent"), as(ada, "child", "parent")];
+  await parent("check_in", { branch: "ship", doing: "Planning the ship" });
+  const addressed = nameIn(await child("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }));
+  const { cursor } = (await poll(ada, { branch: "ship" })).result;
+  await bob.call("post_message", { branch: "wings", text: `@${addressed} the valve is red now.` });
+  const asked = / in #t\d+/.exec((await bob.call("post_message", { branch: "wings", text: `@${addressed} is that fine?` })).text);
+  expect(asked).not.toBeNull();
+  const question = (await board.sql("SELECT max(id) AS id FROM messages"))[0].id;
+  await child("check_in", { branch: "tanks" });
+  await child("post_message", { branch: "tanks", text: `m${question}: yes` });
+  await child("check_out", { branch: "tanks", result: "Welded them" });
+  expect((await poll(ada, { branch: "ship" }, cursor)).result.events).toEqual([]);
+  expect(await parent("check_in", { branch: "ship" })).not.toContain("gone, so it's yours");
+});
+
+it("tells each message once, also if a call fails or not all fit, and not one that was answered", async () => {
+  const [parent, child] = [as(ada, "parent"), as(ada, "child", "parent")];
+  await parent("check_in", { branch: "ship", doing: "Planning the ship" });
+  const addressed = nameIn(await child("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }));
+  const start = (await poll(ada, { branch: "ship" })).result.cursor;
+  await ask(ada, "events/subscribe", subscription({ branch: "ship" }, "/ship"), undefined, "gen_ai.conversation.id=parent");
+  await child("check_out", { branch: "tanks", result: "Welded them" });
+  receiver.status.set("/ship", 500);
+  for (const what of ["valve", "pump", "hose"]) await bob.call("post_message", { branch: "wings", text: `@${addressed} which ${what} do the tanks use?` });
+  await receiver.events("/ship", 1);
+  receiver.status.clear();
+  await board.sql("UPDATE subscriptions SET next_at = 0, leased_until = 0");
+  await bob.call("check_in", { branch: "wings" });
+  const got = async () => new Set((await receiver.events("/ship", 1)).map(({ body }) => body.eventId));
+  await expect.poll(async () => (await got()).size).toBe(3);
+  await bob.call("check_in", { branch: "wings" });
+  const all: string[] = [];
+  for (let cursor = start, hasMore = true; hasMore; ) {
+    const { result } = await poll(ada, { branch: "ship" }, cursor, { maxEvents: 1 });
+    all.push(...result.events.map(({ data }: any) => data.message));
+    ({ cursor, hasMore } = result);
+  }
+  expect(all).toHaveLength(3);
+  expect(new Set(all).size).toBe(3);
+  expect([...(await got())].filter((id: string) => /-h/.test(id))).toEqual([]);
+  await parent("post_message", { branch: "ship", text: `${all.join(" ")}: the red one` });
+  expect((await poll(ada, { branch: "ship" }, start)).result.events).toEqual([]);
+});
+
+it("passes on what a gone agent never read, also if another that was tagged too has read it, and to a cursor from before", async () => {
+  const [parent, child, other] = [as(ada, "parent"), as(ada, "child", "parent"), as(ada, "other")];
+  await parent("check_in", { branch: "ship", doing: "Planning the ship" });
+  const addressed = nameIn(await child("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }));
+  const second = nameIn(await other("check_in", { branch: "seats", doing: "Softer seats" }));
+  await bob.call("post_message", { branch: "wings", text: `@${addressed} @${second} the valve is frozen, leave it.` });
+  const { cursor } = (await poll(ada, { branch: "ship" })).result;
+  expect(await other("check_in", { branch: "seats" })).toContain("tagged you");
+  await quiet(addressed);
+  for (const from of [cursor, cursor.split("-")[0]]) expect((await poll(ada, { branch: "ship" }, from)).result.events).toMatchObject([{ data: { was_for: addressed } }]);
+  expect(await parent("check_in", { branch: "ship" })).toContain(`tagged ${addressed} (gone, so it's yours)`);
+});
+
+it("gives what a gone agent never read to the next one, also if another that was tagged too has read it, and then to nobody else", async () => {
+  const [child, other, next, last] = ["child", "other", "next", "last"].map((session) => as(ada, session)) as [ReturnType<typeof as>, ReturnType<typeof as>, ReturnType<typeof as>, ReturnType<typeof as>];
+  const addressed = nameIn(await child("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }));
+  const second = nameIn(await other("check_in", { branch: "seats", doing: "Softer seats" }));
+  await bob.call("post_message", { branch: "wings", text: `@${addressed} @${second} the valve is frozen, leave it.` });
+  const { cursor } = (await poll(ada, {})).result;
+  await other("check_in", { branch: "seats" });
+  await quiet(addressed);
+  expect((await poll(ada, {}, cursor)).result.events).toMatchObject([{ data: { was_for: addressed } }]);
+  expect(await next("check_in", { branch: "ship", doing: "Planning the ship" })).toContain(`tagged ${addressed} (gone, so it's yours)`);
+  await next("check_out", { branch: "ship", result: "Planned it" });
+  expect(await last("check_in", { branch: "hoses", doing: "Longer hoses" })).toContain("Your inbox: nothing new.");
 });

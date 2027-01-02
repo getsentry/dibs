@@ -4,11 +4,11 @@ import type { signedIn } from "../test/harness.ts";
 import { NOT_PASSED_ON } from "./project.ts";
 
 export type SignedIn = Awaited<ReturnType<typeof signedIn>>;
-type Run = { url: string; person: SignedIn; project: string; prompt: string; allowed: string[]; budget?: number };
+type Run = { url: string; person: SignedIn; project: string; prompt: string; allowed: string[]; budget?: number; baggage?: string };
 
-export async function startAgent({ url, person, project, prompt, allowed, budget = 1 }: Run, watch: (out: string, stop: () => void) => void = () => {}): Promise<any[]> {
+export async function startAgent({ url, person, project, prompt, allowed, budget = 1, baggage }: Run, watch: (out: string, stop: () => void) => void = () => {}): Promise<any[]> {
   const { access_token: token } = (person.app as any).tokens();
-  const config = JSON.stringify({ mcpServers: { dibs: { type: "http", url: `${url}/mcp`, headers: { Authorization: `Bearer ${token}` } } } });
+  const config = JSON.stringify({ mcpServers: { dibs: { type: "http", url: `${url}/mcp`, headers: { Authorization: `Bearer ${token}`, ...(baggage ? { baggage } : {}) } } } });
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !NOT_PASSED_ON.test(key)));
   const model = process.env.EVAL_MODEL ?? "claude-sonnet-5-6";
   const options = ["--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--mcp-config", config, "--setting-sources", "project", "--no-session-persistence", "--model", model, "--max-budget-usd", String(budget)];

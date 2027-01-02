@@ -3,6 +3,7 @@ import { EVENTS_EXTENSION_ID, EventsError, EventsExtension, type EventHandle, ty
 import { z } from "zod";
 import type { Arrived, Due } from "./board.ts";
 import type { Caller, Env, Person } from "./env.ts";
+import type { Place } from "./subscriptions.ts";
 import type { Repository } from "./github.ts";
 import { repositoryName } from "./text.ts";
 
@@ -45,6 +46,7 @@ const payloadSchema = z.object({
   kind: z.enum(["question", "message"]).describe("If it asks something"),
   agent: z.string().optional().describe("Which of your person's agents it's for, such as ada/sonic. Without it: for any of them"),
   branch: z.string().optional().describe("The Git branch that agent checked in with"),
+  was_for: z.string().optional().describe("The agent it was for, such as ada/tails, which is gone: it checked out, or hasn't called for 30 minutes, without an answer. So now it's for `agent`, or for any of your person's agents"),
 });
 
 const described = {
@@ -55,10 +57,10 @@ const described = {
   delivery: { push: false },
 } as const;
 
-const asEvent = (board: number, repository: string, { id, thread, kind, at, agent, branch }: Arrived) => ({
-  eventId: `${board}-m${id}`,
+const asEvent = (board: number, repository: string, { id, thread, kind, at, agent, branch, handover, wasFor }: Arrived) => ({
+  eventId: `${board}-m${id}${handover ? `-h${handover}` : ""}`,
   timestamp: new Date(at).toISOString(),
-  data: { repository, thread: `t${thread}`, message: `m${id}`, kind, ...(agent ? { agent } : {}), ...(branch ? { branch } : {}) },
+  data: { repository, thread: `t${thread}`, message: `m${id}`, kind, ...(agent ? { agent } : {}), ...(branch ? { branch } : {}), ...(wasFor ? { was_for: wasFor } : {}) },
 });
 
 const webhooks = (env: Env, store: WebhookSubscriptionStore, webhookSender: WebhookSender = env.sendWebhook) => ({
@@ -184,17 +186,19 @@ export async function sendEvents(env: Env, repository: number): Promise<void> {
   await Promise.all(running);
 }
 
+type Sent = { told?: Place; isWhole: boolean };
+
 async function sendTo(env: Env, repository: number, { id, person }: { id: string; person: Person }, outage: { isOn: boolean }) {
   const board = env.boardOf(repository);
   const isSignedIn = await env.accountOf(person.id).isSignedIn(person.generation);
   const due = outage.isOn ? "github_unavailable" : await board.takeEvents(id, isSignedIn);
   if (due === "nothing") return;
   if (due === "github_unavailable") outage.isOn = true;
-  const told = due === "github_unavailable" ? 0 : await deliver(env, repository, due);
-  if (told !== undefined) await board.settleEvents(id, told, due === "github_unavailable" || ("newest" in due && told < due.newest));
+  const sent = due === "github_unavailable" ? { isWhole: false } : await deliver(env, repository, due);
+  if (sent) await board.settleEvents(id, sent.told, !sent.isWhole);
 }
 
-async function deliver(env: Env, board: number, due: Due): Promise<number | undefined> {
+async function deliver(env: Env, board: number, due: Due): Promise<Sent | undefined> {
   const { id } = due.record;
   const arrived = new Set<string>();
   let record: WebhookSubscriptionRecord | undefined = { ...due.record, expiresAt: Math.min(due.record.expiresAt, Date.now() + LEASED_MS) };
@@ -222,7 +226,7 @@ async function deliver(env: Env, board: number, due: Due): Promise<number | unde
   record = undefined;
   if ("ended" in due) return undefined;
   const missed = due.messages.find((message) => !arrived.has(asEvent(board, due.repository, message).eventId));
-  return missed ? missed.id - 1 : due.newest;
+  return { told: missed ? missed.before : due.until, isWhole: !missed };
 }
 
 function refusalOf(reason: string): Error {

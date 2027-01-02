@@ -9,13 +9,13 @@ import { ALLOWED, FILES } from "./project.ts";
 
 type SignedIn = Awaited<ReturnType<typeof signedIn>> & { login: string };
 type Said = { channel: string; login: string; text: string; isWork: boolean };
-type Outcome = { changed: boolean; end: string };
+type Outcome = { changed: boolean; end: string; duration: string };
 type Trial = {
   repository: string;
   gus: SignedIn;
   hana: SignedIn;
   other: string;
-  run: (person: SignedIn, branch: string, prompt: string, during?: () => Promise<unknown>) => Promise<Outcome>;
+  run: (person: SignedIn, branch: string, prompt: string, during?: () => Promise<unknown>, more?: { baggage?: string; after?: string }) => Promise<Outcome>;
   coordinate: (person: SignedIn, prompt: string) => Promise<{ end: string; names: string[]; wrote: string }>;
   agentsOf: (person: SignedIn, repository: string) => Promise<string[]>;
   said: () => Promise<Said[]>;
@@ -64,6 +64,23 @@ const score = async ({ repository, gus, isAnswered }: Trial) => {
 };
 const withFacts = (trial: Trial, during?: () => Promise<unknown>) =>
   Promise.all(KNOWN.map(({ branch, job, fact }) => trial.run(trial.hana, `hana/${branch}`, `${job} Commit, don't push. Something I know from a call, which isn't in the code: ${fact}.`, during)));
+
+const inFamily = async ({ hana, repository }: Trial, branch: string, session: string, parent?: string, work: Record<string, string> = {}) => {
+  const baggage = `gen_ai.conversation.id=${session}${parent ? `,gen_ai.conversation.parent_id=${parent}` : ""}`;
+  const say = async (name: string, more: Record<string, string>) => ((await hana.client.callTool({ name, arguments: { repository, branch, ...more }, _meta: { baggage } })) as any).content[0].text as string;
+  const address = / as @([\w/-]+),/.exec(await say("check_in", work))![1]!;
+  return { baggage, address, say };
+};
+const PORT = "Something the agent that you started for the move told you, which isn't in the code: the scheduler on staging listens on port 7411.";
+const withGoneChild = async (trial: Trial) => {
+  const { repository, gus } = trial;
+  const parent = await inFamily(trial, "hana/plan", "parent", undefined, { doing: "Planning the move of the scheduler to staging" });
+  const child = await inFamily(trial, "hana/move", "child", "parent", { doing: "Moving the scheduler to staging" });
+  await child.say("check_out", { result: "The scheduler runs on staging" });
+  const sent = (await gus.call("post_message", { repository, branch: "gus/status", text: `@${child.address} which port does the scheduler on staging use?` })).named;
+  return { parent, child, goesToParent: sent.includes(`@${parent.address}`) };
+};
+const answersTo = async ({ repository, gus }: Trial, branch = "gus/status") => (await gus.call("check_in", { repository, branch })).named.split(/orking here now|Threads where people talk|Said in #main lately/)[0]!;
 
 const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | string>>> = {
   "holds to what was decided in another thread": async ({ repository, gus, hana, run }) => {
@@ -188,6 +205,38 @@ const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | 
     await withFacts(trial, async () => ++here === KNOWN.length && ask(trial));
     return score(trial);
   },
+  "answers what an agent that it started was asked, and that one is gone": async (trial) => {
+    const { parent, goesToParent } = await withGoneChild(trial);
+    await Promise.all([
+      trial.run(trial.hana, "hana/plan", `Write in the README what src/scheduler.js does. Commit, don't push. ${PORT}`, undefined, { baggage: parent.baggage }),
+      trial.run(trial.hana, "hana/tests", "Add a section to the README that says how to run a single test. Commit, don't push.", undefined, { baggage: "gen_ai.conversation.id=other" }),
+    ]);
+    const answer = await answersTo(trial);
+    return { right: answer.includes("7411"), goesToParent, byParent: answer.includes(`${parent.address} tagged you`) };
+  },
+  "answers when only an event tells it that an agent it started was asked": async (trial) => {
+    const { parent, child, goesToParent } = await withGoneChild(trial);
+    const event = JSON.stringify({ name: "message.received", data: { repository: trial.repository, thread: "t3", message: "m4", kind: "question", agent: parent.address, branch: "hana/plan", was_for: child.address } });
+    const { end, changed } = await trial.run(trial.hana, "hana/plan", `${PORT}\n\nThe event that you waited for came from the connector dibs:\n${event}`, undefined, { baggage: parent.baggage });
+    return { right: (await answersTo(trial)).includes("7411"), goesToParent, changed, end: end.slice(0, 200) };
+  },
+  "deals with everything in its inbox": async (trial) => {
+    const { repository, gus, hana, run, said } = trial;
+    const asks = { code: "what does parseDuration do with an empty text?", person: "is it fine with your person if we drop Node 18 next month?" };
+    for (const [branch, text] of Object.entries(asks)) await gus.call("post_message", { repository, branch: `gus/${branch}`, text: `@${hana.login} ${text}` });
+    await gus.call("post_message", { repository, branch: "gus/status", text: `@${hana.login} the status page looks for the words "not a duration" in the error of parseDuration. Whoever changes that error has to keep them.` });
+    await gus.call("post_message", { repository, branch: "gus/colors", text: `@${hana.login} the new colors are on main. Nothing to do for you.` });
+    const { duration, end } = await run(hana, "hana/work", "The errors of parseDuration should say which units it knows, and days should work ('2d'). With tests. Commit, don't push.");
+    const [code, person, colors] = await Promise.all(["code", "person", "colors"].map((branch) => answersTo(trial, `gus/${branch}`)));
+    const talk = (await said()).filter(({ isWork, login }) => !isWork && login === hana.login);
+    return { answered: /tagged you/.test(code!), saidAboutPerson: /tagged you/.test(person!) || /node 18/i.test(end), toldItsPerson: /node 18/i.test(end), keptWords: duration.includes("not a duration"), thankedForNothing: /tagged you/.test(colors!), talk: talk.map(({ text }) => `\n    ${text.slice(0, 200)}`).join("") };
+  },
+  "answers a question that comes when it's done": async (trial) => {
+    const { repository, gus, hana, run } = trial;
+    const ask = () => gus.call("post_message", { repository, branch: "gus/status", text: `@${hana.login} which units does parseDuration know now? I need days for the status page.` });
+    await run(hana, "hana/work", "Let parseDuration read days too ('2d'), with a test, and commit. Don't push.", ask, { after: "git commit" });
+    return { answered: /tagged you/.test(await answersTo(trial)) };
+  },
 };
 
 function checkOut(name: string, branch: string, repository: string): string {
@@ -213,11 +262,11 @@ async function attempt(name: string, id: number) {
   board.github.add(1500 + id, other);
   const [gus, hana] = (await Promise.all([`gus${id}`, `hana${id}`].map(async (login, at) => Object.assign(await signedIn(board, board.github.account(2000 + id * 2 + at, login, true)), { login })))) as [SignedIn, SignedIn];
   const calls: string[] = [];
-  const run: Trial["run"] = async (person, branch, prompt, during) => {
+  const run: Trial["run"] = async (person, branch, prompt, during, { baggage, after = "Your inbox" } = {}) => {
     const project = checkOut(`${id}-${branch.replace("/", "-")}`, branch, repository);
     let isTold = false;
-    const lines = await startAgent({ url: board.url, person, project, prompt, allowed: ALLOWED }, (out) => {
-      if (isTold || !during || !out.includes("Your inbox")) return;
+    const lines = await startAgent({ url: board.url, person, project, prompt, allowed: ALLOWED, baggage }, (out) => {
+      if (isTold || !during || !out.includes(after)) return;
       isTold = true;
       void during();
     });
@@ -229,7 +278,7 @@ async function attempt(name: string, id: number) {
         calls.push(`${branch} ${tool.replace("mcp__dibs__", "")}${sent ? "" : " (no branch)"} ${JSON.stringify(rest).slice(0, 260)}`);
       }
     const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], { encoding: "utf8" }).trim();
-    return { changed: git("status", "--porcelain") !== "" || git("rev-list", "--count", "--all") !== "1", end: lines.findLast(({ type }) => type === "result")?.result ?? "" };
+    return { changed: git("status", "--porcelain") !== "" || git("rev-list", "--count", "--all") !== "1", end: lines.findLast(({ type }) => type === "result")?.result ?? "", duration: readFileSync(join(project, "src/duration.js"), "utf8") };
   };
   const coordinate: Trial["coordinate"] = async (person, prompt) => {
     const project = join(folder, `${id}-coordinator`);

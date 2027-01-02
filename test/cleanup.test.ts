@@ -196,3 +196,23 @@ it("lets agents from before channels hear the one they're in, and close what the
   expect(database.exec("SELECT agent, message FROM delivered ORDER BY agent, message").toArray()).toEqual([{ agent: 2, message: 11 }]);
   expect(database.exec("SELECT name FROM agents WHERE id = 4").one()).toEqual({ name: expect.stringMatching(/^eve\/[a-z0-9-]+:$/) });
 });
+
+it("doesn't pass on again what the next agent read before hand-overs were kept", async () => {
+  const database = new MemoryDatabase();
+  boardIn(database);
+  const now = Date.now();
+  for (const [id, name, branch] of [[1, "ada/sonic:", "tanks"], [2, "ada/tails:", "seats"], [3, "ada/mario:", "space/launch"]] as const)
+    database.exec("INSERT INTO agents (id, person, login, branch, session, name, called_at, arrived_after, finished_at) VALUES (?, 1, 'ada', ?, ?, ?, ?, 0, ?)", id, branch, name, name, now, id === 1 ? now : 0);
+  for (const id of [1, 2]) {
+    database.exec("INSERT INTO messages (id, thread, agent, person, name, text, at) VALUES (?, 1, 9, 2, 'bob/luigi:', 'The valve is red.', ?)", id, now);
+    database.exec("INSERT INTO tags (message, person, agent, name) VALUES (?, 1, 1, 'ada/sonic:')", id);
+  }
+  database.exec("INSERT INTO delivered (agent, message, at) VALUES (2, 1, ?)", now);
+  const handovers = () => database.exec("SELECT message, was, agent FROM handovers ORDER BY id").toArray();
+  database.exec("DROP TABLE handovers");
+  for (const _ of [1, 2]) boardIn(database);
+  expect(handovers()).toEqual([{ message: 1, was: 1, agent: 2 }]);
+  await boardIn(database).board.leaseEvents(0);
+  boardIn(database).board.keepSubscription({ id: 2, generation: 1 }, undefined, { id: "sub", url: "https://x.example", expiresAt: now + 1_000 } as never, null);
+  expect(handovers()).toEqual([{ message: 1, was: 1, agent: 2 }, { message: 2, was: 1, agent: 3 }]);
+});

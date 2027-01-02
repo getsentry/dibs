@@ -40,7 +40,8 @@ it("reads a tag of an agent", () => {
 });
 
 it("knows a session by its conversation, then by the app's own number, then by the MCP session", async () => {
-  const session = (meta: unknown, header?: string) => sessionOf(new Request("http://x/mcp", { headers: header ? { "Mcp-Session-Id": header } : {} }), { method: "tools/call", params: { _meta: meta } });
+  const both = (meta: unknown, headers: Record<string, string> = {}) => sessionOf(new Request("http://x/mcp", { headers }), { method: "tools/call", params: { _meta: meta } });
+  const session = async (meta: unknown, header?: string) => (await both(meta, header ? { "Mcp-Session-Id": header } : {})).session;
   const byHeader = await session({}, "a");
   expect(byHeader).toMatch(/^[0-9a-f]{24}$/);
   expect(await session({ baggage: "x=1, gen_ai.conversation.id=a;p=1" }, "b")).toBe(byHeader);
@@ -48,6 +49,13 @@ it("knows a session by its conversation, then by the app's own number, then by t
   expect(await session({ "x-codex-turn-metadata": { thread_id: "a" }, threadId: "c" }, "b")).toBe(byHeader);
   expect(await session({ threadId: "a" }, "b")).toBe(byHeader);
   for (const meta of [undefined, {}, { baggage: 7 }, { baggage: "gen_ai.conversation.id=%" }, { threadId: {} }]) expect(await session(meta)).toBeUndefined();
+  const family = { session: byHeader, parent: await session({}, "p") };
+  const baggage = "gen_ai.conversation.id=a,gen_ai.conversation.parent_id=p";
+  expect(await both({ baggage })).toEqual(family);
+  expect(await both({}, { baggage })).toEqual(family);
+  expect(await both({ "x-codex-turn-metadata": { thread_id: "a", parent_thread_id: "p" } })).toEqual(family);
+  expect(await both({ baggage: "gen_ai.conversation.id=a,gen_ai.conversation.parent_id=a" })).toEqual({ session: byHeader });
+  expect(await both({ baggage: "gen_ai.conversation.parent_id=p" }, { "Mcp-Session-Id": "a" })).toEqual({ session: byHeader });
 });
 
 it("tells two sessions on one branch apart, and sends each only its own messages", async () => {

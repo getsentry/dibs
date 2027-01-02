@@ -43,6 +43,6 @@ export interface Person {
   generation: number;
 }
 
-export type Caller = Person & { session?: string };
+export type Caller = Person & { session?: string; parent?: string };
 
 export const installUrl = (env: Settings) => `https://github.com/apps/${env.GITHUB_APP_SLUG}/installations/new`;
