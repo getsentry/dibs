@@ -18,7 +18,7 @@ const MOVES = 120;
 const LOGINS = ["ada", "bob", "cy"];
 const JOBS = ["Make the login faster", "Fix the crash on start", "Write the docs of the sandbox", "Move the cache to disk", "Draw the icons again", "Test the payments", "Plan the release", "Look at the slow search"];
 
-type Agent = { person: number; login: string; branch: string; session?: string; address: string; calledAt: number; isFinished: boolean; cursor: string; seen: Set<number>; parent?: string; told: Set<number>; toldAt: Map<string, number>; listensUntil: number; expectedUntil: number };
+type Agent = { id: number; person: number; login: string; branch: string; session?: string; address: string; calledAt: number; isFinished: boolean; cursor: string; seen: Set<number>; parent?: string; told: Set<number>; toldAt: Map<string, number>; listensUntil: number; expectedUntil: number };
 type Tag = { message: number; by: Agent; person: number; named?: Agent; goesTo?: Agent; at: number; isQuestion: boolean; isClosed: boolean; mayBeClosed: boolean; reached: Set<Agent>; holder?: Agent; had: Set<Agent>; left: Set<Agent> };
 type Said = { id: number; by: Agent; thread: number; waitsFor: Set<Agent> };
 
@@ -107,8 +107,9 @@ class Game {
   }
 
   private isRead({ message, person, named, holder, had }: Tag): boolean {
-    const readers = this.database.exec<{ name: string }>("SELECT name FROM delivered JOIN agents ON agents.id = delivered.agent WHERE message = ? AND person = ? AND is_partial = 0", message, person).toArray();
-    return readers.length > 0 && !named ? true : readers.some(({ name }) => [named, holder, ...had].some((agent) => agent?.address === name.split(":")[0]));
+    const readers = this.database.exec<{ agent: number }>("SELECT agent FROM delivered WHERE message = ? AND is_partial = 0", message).toArray().map(({ agent }) => agent);
+    const mayRead = [named, holder, ...had, ...(named ? [] : this.agents.filter((agent) => agent.person === person))];
+    return mayRead.some((agent) => agent && readers.includes(agent.id));
   }
 
   private isOpen({ message, person, named, isClosed, mayBeClosed }: Tag): boolean {
@@ -216,6 +217,7 @@ class Game {
       this.check(!agent.address || agent.address === address, () => `${agent.address} is now ${address}`);
       this.check(!this.agents.some((other) => other !== agent && other.address === address), () => `two agents are ${address}`);
       agent.address = address;
+      agent.id = this.database.exec<{ id: number }>("SELECT id FROM agents WHERE name LIKE ?", `${address}:%`).one().id;
     }
   }
 
@@ -229,7 +231,7 @@ class Game {
     const session = shared?.session || this.random.chance(0.6) ? `session${at}` : undefined;
     const parents = mine.flatMap((one) => one.session ?? []);
     const parent = session && parents.length && this.random.chance(0.5) ? this.random.one(parents) : undefined;
-    const agent: Agent = { person, login: LOGINS[person - 1]!, branch, session, address: "", calledAt: 0, isFinished: false, cursor: `${this.newest()}-${this.database.exec<{ newest: number }>("SELECT coalesce(max(id), 0) AS newest FROM handovers").one().newest}`, seen: new Set(), told: new Set(), toldAt: new Map(), listensUntil: 0, expectedUntil: 0, ...(parent ? { parent } : {}) };
+    const agent: Agent = { id: 0, person, login: LOGINS[person - 1]!, branch, session, address: "", calledAt: 0, isFinished: false, cursor: `${this.newest()}-${this.database.exec<{ newest: number }>("SELECT coalesce(max(id), 0) AS newest FROM handovers").one().newest}`, seen: new Set(), told: new Set(), toldAt: new Map(), listensUntil: 0, expectedUntil: 0, ...(parent ? { parent } : {}) };
     this.agents.push(agent);
     await this.checkIn(agent, this.random.chance(0.8) ? this.random.one(JOBS) : undefined);
   }
