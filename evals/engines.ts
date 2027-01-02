@@ -1,9 +1,10 @@
+import { runAntigravity } from "./antigravity.ts";
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { ALLOWED, NOT_PASSED_ON } from "./project.ts";
 
 export type Ran = { end: string; calls: string[]; isOver: boolean; used: number };
-type Run = { url: string; token: string; project: string; prompt: string };
+export type Run = { url: string; token: string; project: string; prompt: string };
 
 const LONGEST_MS = 720_000;
 const [engine = "claude", model = "claude-opus-5-6"] = (process.env.EVAL_ENGINE ?? "").split(":").filter(Boolean);
@@ -45,6 +46,11 @@ const readCodex = (lines: any[]): Ran => {
 };
 
 export async function runAgent(run: Run): Promise<Ran> {
+  if (engine === "antigravity") {
+    const { ran, out } = await runAntigravity(run, model, LONGEST_MS);
+    writeFileSync(`${run.project}.jsonl`, out);
+    return ran;
+  }
   const { command, args } = COMMANDS[engine]!(run);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !NOT_PASSED_ON.test(key)));
   const child = spawn(command, args, { cwd: run.project, env: { ...env, DIBS_TOKEN: run.token, GH_TOKEN: "", GITHUB_TOKEN: "", GH_CONFIG_DIR: `${run.project}.none` }, stdio: ["ignore", "pipe", "pipe"] });

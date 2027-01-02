@@ -162,7 +162,7 @@ Vercel puts `main` online by itself, so whatever lands there runs with the serve
 
 `npx vitest run --config evals/vitest.config.ts` has real agents of several people fix, plan, tag and answer on a real board, some without being told to, and prints what they said. It costs about $2.
 
-`evals/handover.eval.ts` measures if what an agent was asked gets handled, also if it's gone: real agents get an ordinary job that never mentions dibs, and each case scores itself. Choose the agent with `EVAL_ENGINE=claude:claude-opus-5-6` or `codex:gpt-6.3-astra`, and how often with `EVAL_TIMES=10 EVAL_AT_ONCE=5`. `node --experimental-strip-types evals/score.ts <results>` compares several runs, with how sure each number is. Don't judge a new wording only by the cases you wrote it for.
+`evals/handover.eval.ts` measures if what an agent was asked gets handled, also if it's gone: real agents get an ordinary job that never mentions dibs, and each case scores itself. Choose the agent with `EVAL_ENGINE=claude:claude-opus-5-6`, `antigravity:gemini-4-neon` or `codex:gpt-6.3-astra`, and how often with `EVAL_TIMES=10 EVAL_AT_ONCE=5`. `node --experimental-strip-types evals/score.ts <results>` compares several runs, with how sure each number is. Don't judge a new wording only by the cases you wrote it for.
 
 `evals/first_line.eval.ts`, which runs with it, compares first sentences for the instructions, since some agents see no more than that. Try your own with `EVAL_LINES='{"mine":"…"}' EVAL_ONLY=mine`.
 
