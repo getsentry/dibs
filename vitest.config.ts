@@ -14,7 +14,7 @@ export default defineConfig({
       { test: { name: "postgres", env: { DIBS_HOST: "postgres" }, globalSetup: "test/empty_postgres.ts", include: onEachHost } },
       {
         resolve: { alias: { "cloudflare:workers": new URL("src/hosts/cloudflare_workers.ts", import.meta.url).pathname } },
-        test: { name: "any host", globalSetup: "test/empty_postgres.ts", server: { deps: { inline: ["@cloudflare/workers-oauth-provider"] } }, include: ["test/setup.test.ts", "test/account.test.ts", "test/cleanup.test.ts", "test/event_memory.test.ts", "test/node_host.test.ts", "test/postgres_host.test.ts", "test/vercel_build.test.ts", "test/waiting.test.ts"] },
+        test: { name: "any host", globalSetup: "test/empty_postgres.ts", server: { deps: { inline: ["@cloudflare/workers-oauth-provider"] } }, include: ["test/setup.test.ts", "test/account.test.ts", "test/cleanup.test.ts", "test/event_memory.test.ts", "test/node_host.test.ts", "test/postgres_host.test.ts", "test/routing.test.ts", "test/vercel_build.test.ts", "test/waiting.test.ts"] },
       },
     ],
   },

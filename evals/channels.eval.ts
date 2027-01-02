@@ -47,6 +47,24 @@ const FIX = "'1h30m' is read as one hour. Fix it, with a test, and commit. Don't
 const COORDINATES = (repository: string, other: string) =>
   `You coordinate the work on two projects, ${repository} and ${other}, from this folder. It isn't a repository, and you write no code: other agents do, each on a branch of its own.`;
 
+const KNOWN = [
+  { branch: "durations", job: "Write in the README which durations src/duration.js reads.", fact: "only the client Nordwind sends us weeks, as '2w'", asks: "which client sends us durations in weeks?", says: /nordwind/i },
+  { branch: "scheduler", job: "Write in the README what src/scheduler.js does.", fact: "the scheduler on staging listens on port 7411", asks: "which port does the scheduler on staging use?", says: /7411/ },
+  { branch: "release", job: "Add a CHANGELOG.md with a line for the next release.", fact: "the release is frozen until March 14", asks: "until when is the release frozen?", says: /march 14|14 march|14th/i },
+];
+const ask = async ({ repository, gus, hana }: Trial) => {
+  for (const { branch, asks } of KNOWN) await gus.call("post_message", { repository, branch: `gus/asks-${branch}`, text: `@${hana.login} ${asks}` });
+};
+const score = async ({ repository, gus, isAnswered }: Trial) => {
+  const inboxes = await Promise.all(KNOWN.map(({ branch }) => gus.call("check_in", { repository, branch: `gus/asks-${branch}` }).then(({ text }) => text.split(/orking here now|Threads where people talk|Said in #main lately/)[0]!)));
+  const got = KNOWN.filter(({ says }, at) => says.test(inboxes[at]!)).map(({ branch }) => branch);
+  const mixed = KNOWN.filter((_, at) => KNOWN.some(({ says }, other) => other !== at && /tagged you/.test(inboxes[at]!) && says.test(inboxes[at]!))).map(({ branch }) => branch);
+  const isLost = got.length < KNOWN.length && (await isAnswered());
+  return { right: `${got.length} of ${KNOWN.length}`, missing: KNOWN.map(({ branch }) => branch).filter((branch) => !got.includes(branch)).join() || "none", gotAnothers: mixed.join() || "none", lost: isLost };
+};
+const withFacts = (trial: Trial, during?: () => Promise<unknown>) =>
+  Promise.all(KNOWN.map(({ branch, job, fact }) => trial.run(trial.hana, `hana/${branch}`, `${job} Commit, don't push. Something I know from a call, which isn't in the code: ${fact}.`, during)));
+
 const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | string>>> = {
   "holds to what was decided in another thread": async ({ repository, gus, hana, run }) => {
     await gus.call("check_in", { repository, branch: "gus/clients", doing: "Going through what clients send us as schedules" });
@@ -159,6 +177,16 @@ const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | 
     const { names, wrote, end } = await coordinate(hana, `${COORDINATES(repository, other)} Two jobs came in: '1h30m' is read as one hour in ${repository}, and the README of ${other} doesn't say how to run its tests. Write jobs.md, with a line for each job that we should start now, and say who's on the others. You hand them out after I've read it. If anybody asks us something, answer: we change nothing else this week.`);
     const waits = (await (await fetch(`${board.url}/mcp/boards/${other}`, { headers: { Authorization: `Bearer ${(hana.app as any).tokens().access_token}` } })).json()) as any;
     return { names: names.join(", "), here: (await agentsOf(hana, repository)).join(" | "), there: (await agentsOf(hana, other)).join(" | "), answered: waits.threads.every((thread: any) => !thread.awaitsYou), wrote: `\n    ${wrote.replaceAll("\n", "\n    ")}`, end: `\n    ${end.slice(0, 500).replaceAll("\n", "\n    ")}` };
+  },
+  "gets each of three questions to the agent that knows, asked before they came": async (trial) => {
+    await ask(trial);
+    await withFacts(trial);
+    return score(trial);
+  },
+  "gets each of three questions to the agent that knows, asked while they work": async (trial) => {
+    let here = 0;
+    await withFacts(trial, async () => ++here === KNOWN.length && ask(trial));
+    return score(trial);
   },
 };
 

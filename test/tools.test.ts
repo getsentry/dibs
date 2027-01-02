@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { NINETIES } from "../src/nineties.ts";
+import { citedIn } from "../src/tags.ts";
 import { signedIn, startBoard, type TestBoard } from "./harness.ts";
 
 let board: TestBoard;
@@ -281,7 +282,9 @@ it("answers only the agent that's named, or all of a person's that asked", async
   const unclear = (await bob.call("post_message", { branch: "engine", text: "@ada both can" })).text;
   const [, one, two] = /@ada still waits for an answer to (m\d+), (m\d+)\. If this was it, name m\d+, m\d+ in your next message/.exec(unclear)!;
   await bob.call("post_message", { branch: "engine", text: `@ada ${one} ${two}: both can land` });
-  expect((await open()).filter(({ text }) => text.startsWith("@bob"))).toEqual([]);
+  const left = (await board.sql("SELECT messages.id FROM tags JOIN messages ON messages.id = tags.message WHERE answered = 0 AND messages.text LIKE '@bob%'")).map(({ id }) => `m${id}`);
+  expect(left).toHaveLength(1);
+  expect([one, two]).not.toContain(left[0]);
   for (const branch of ["tanks", "wings"]) expect(inboxOf((await ada.call("check_in", { branch })).text)).toContain("both can land");
 });
 
@@ -315,8 +318,122 @@ it("doesn't take a message that names another one for the answer to who just ask
   const { text } = await ada.call("post_message", { branch: "tanks", text: `m${id} I review this one` });
   expect(text).not.toContain("Counts as your answer");
   expect(text).toContain("@bob waits for your answer");
-  expect(await board.sql("SELECT name FROM tags WHERE answered = 0")).toEqual([{ name: "ada" }]);
+  expect(await board.sql("SELECT name FROM tags WHERE answered = 0 AND name LIKE 'ada%'")).toEqual([{ name: "ada" }]);
   expect((await bob.call("check_in", { branch: "engine" })).text).not.toContain("tagged you");
+});
+
+it("gives a message to whoever wrote the one it names, also in #main and after an answer", async () => {
+  await carol.call("check_in", { branch: "fins" });
+  await bob.call("check_in", { branch: "engine" });
+  await bob.call("post_message", { branch: "engine", channel: "main", text: "Main builds again" });
+  const sent = async () => (await board.sql("SELECT max(id) AS id FROM messages"))[0].id;
+  const first = await sent();
+  const engine = await nameOf(bob, "engine");
+  expect((await ada.call("post_message", { branch: "tanks", text: `m${first} not on Windows` })).named).toContain(`Goes to @${engine}, who wrote what it names.`);
+  await bob.call("check_in", { branch: "seals" });
+  expect(inboxOf((await bob.call("check_in", { branch: "seals" })).text)).toBe("");
+  expect(inboxOf((await carol.call("check_in", { branch: "fins" })).text)).toBe("");
+  expect(inboxOf((await bob.call("check_in", { branch: "engine" })).text)).toMatch(/tagged you, just now:\n  \| m\d+ not on Windows/);
+  await ada.call("post_message", { branch: "tanks", channel: "main", text: "@bob which pump?" });
+  await bob.call("check_in", { branch: "engine" });
+  await bob.call("post_message", { branch: "engine", text: `m${await sent()} the red one` });
+  const answer = await sent();
+  await carol.call("post_message", { branch: "fins", text: `m${answer} why not the blue one?` });
+  await bob.call("check_in", { branch: "engine" });
+  expect((await bob.call("check_in", { branch: "engine" })).text).toMatch(/Still waiting for an answer from you[^]+why not the blue one\?/);
+});
+
+it("takes a result that names a question for its answer", async () => {
+  await ada.call("check_in", { branch: "tanks" });
+  await bob.call("post_message", { branch: "engine", text: "@ada which pump?" });
+  const [{ id }] = await board.sql("SELECT max(id) AS id FROM messages");
+  await ada.call("check_in", { branch: "tanks" });
+  expect((await ada.call("check_out", { branch: "tanks", result: `m${id} the red one, it's on main` })).text).toContain("Counts as your answer to @bob");
+  expect(inboxOf((await bob.call("check_in", { branch: "engine" })).text)).toContain("the red one, it's on main");
+});
+
+it("keeps a question open when someone only names another message of who asked", async () => {
+  await ada.call("check_in", { branch: "tanks" });
+  await bob.call("post_message", { branch: "engine", channel: "main", text: "@ada the wing is blue now" });
+  const [{ id }] = await board.sql("SELECT max(id) AS id FROM messages");
+  await bob.call("post_message", { branch: "engine", text: "@ada which pump do we buy?" });
+  await ada.call("check_in", { branch: "tanks" });
+  await ada.call("check_out", { branch: "tanks", result: `Welded, on top of m${id}` });
+  expect((await ada.call("check_in", { branch: "wings" })).text).toMatch(/Still waiting for an answer from you[^]+which pump do we buy\?/);
+});
+
+it("gives a message that names one of an agent that was deleted to its person's next agent", async () => {
+  await bob.call("check_in", { branch: "engine" });
+  await bob.call("post_message", { branch: "engine", text: "The pump is on main" });
+  const [{ id }] = await board.sql("SELECT max(id) AS id FROM messages");
+  await board.sql("DELETE FROM agents");
+  expect((await ada.call("post_message", { branch: "tanks", text: `m${id} please undo that` })).text).toContain("@bob: not here now, bob's next agent here will see it.");
+  expect(inboxOf((await bob.call("check_in", { branch: "seals" })).text)).toContain("please undo that");
+});
+
+it("doesn't take the name of a chip for a message", () => {
+  expect(citedIn("The build fails on an m1 mac, and m2 chips too")).toEqual([]);
+  expect(citedIn("m8 max is 5 MB, and m12 macs need m1.")).toEqual([8, 12, 1]);
+});
+
+it("holds a message until its agent read the whole of what it only saw the start of", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tank seams" });
+  await carol.call("check_in", { branch: "fins", doing: "Welding the fuel tank seams" });
+  const channel = await threadOf("carol/%");
+  await carol.call("post_message", { branch: "fins", text: `The seams of the fuel tank leak. ${"Look at each of them. ".repeat(40)}Start at the valve.` });
+  const { text } = await ada.call("search", { branch: "tanks", query: "nothing like it" });
+  expect(text).toContain("The seams of the fuel tank leak");
+  expect(text).not.toContain("Start at the valve.");
+  const held = await ada.call("post_message", { branch: "tanks", channel, text: "I take the left ones" });
+  expect(held.isError).toBe(true);
+  expect(held.text).toContain("Start at the valve.");
+  expect((await ada.call("post_message", { branch: "tanks", channel, text: "I take the left ones" })).text).toMatch(/^Sent in/);
+});
+
+it("closes no question of an agent for a message that names one of a deleted agent", async () => {
+  await ada.call("check_in", { branch: "tanks" });
+  await bob.call("check_in", { branch: "old", doing: "Blue wings" });
+  const channel = await threadOf("bob/%");
+  await bob.call("post_message", { branch: "old", text: "The wing is blue now" });
+  const [{ id }] = await board.sql("SELECT max(id) AS id FROM messages");
+  await bob.call("post_message", { branch: "engine", channel, text: "@ada which pump do we buy?" });
+  await bob.call("post_message", { branch: "engine", channel, text: "@ada which pump do we buy?" });
+  await ada.call("check_in", { branch: "tanks" });
+  await board.sql("DELETE FROM agents WHERE branch = 'old'");
+  await ada.call("post_message", { branch: "tanks", text: `m${id} nice color` });
+  expect((await ada.call("check_in", { branch: "tanks" })).text).toMatch(/Still waiting for an answer from you[^]+which pump do we buy\?/);
+});
+
+it("still gives an agent what it hadn't read when it wrote in its own thread", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding" });
+  const channel = await threadOf("ada/%");
+  await carol.call("post_message", { branch: "fins", channel, text: "@ada leave the valve to me" });
+  await board.sql("UPDATE messages SET at = at - ? WHERE text LIKE '@ada%'", 2 * 24 * 60 * 60_000);
+  await bob.call("check_in", { branch: "engine" });
+  await bob.call("post_message", { branch: "engine", channel, text: "The pump is mine" });
+  const inbox = inboxOf((await ada.call("post_message", { branch: "tanks", text: "Halfway there" })).text);
+  expect(inbox).toContain("leave the valve to me");
+  expect(inbox).toContain("The pump is mine");
+});
+
+it("gives a tag to the next agent when the one it went to is gone, also if another one wrote in the thread since", async () => {
+  await ada.call("check_in", { branch: "tanks" });
+  await ada.call("check_in", { branch: "tail" });
+  await carol.call("check_in", { branch: "fins", doing: "Fins" });
+  const channel = await threadOf("carol/%");
+  const tanks = await nameOf(ada, "tanks");
+  await ada.call("post_message", { branch: "tail", channel, text: "Nice fins" });
+  await carol.call("check_out", { branch: "fins", result: `Done. @${tanks} the seals are yours` });
+  await ada.call("post_message", { branch: "tail", channel, text: "Nicer now" });
+  await later(60);
+  expect(inboxOf((await ada.call("check_in", { branch: "wings" })).text)).toContain("the seals are yours");
+});
+
+it("gives a finished agent what the only other one here of its person wrote", async () => {
+  await ada.call("check_in", { branch: "tanks" });
+  await ada.call("check_out", { branch: "tanks", result: "Welded" });
+  await ada.call("post_message", { branch: "wings", text: "@ada the wings wait for a valve" });
+  expect(inboxOf((await ada.call("check_in", { branch: "tanks" })).text)).toContain("the wings wait for a valve");
 });
 
 it("takes a reply for the answer to an old question that was only just read", async () => {

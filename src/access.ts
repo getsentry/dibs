@@ -151,6 +151,10 @@ export class AccessControl {
     return this.sql.exec<KnownPerson>("SELECT id, login, can_push, checked_at FROM people WHERE id = ?", id).toArray()[0];
   }
 
+  loginOf(id: number): string | undefined {
+    return this.find(id)?.login ?? this.guests().find((guest) => guest.id === id)?.login;
+  }
+
   personNamed(login: string): User | undefined {
     return this.sql
       .exec<{ id: number; login: string }>(
