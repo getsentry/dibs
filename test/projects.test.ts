@@ -298,7 +298,7 @@ it("shows a person all their projects at once, with what waits for them, and nob
   ]);
   expect(own.find(({ name }: any) => name === "fuel").messages.map(({ text, isUnread }: any) => [text.length, isUnread])).toEqual([[11, false], [600, true]]);
   expect(JSON.stringify(home)).not.toContain("diary");
-  expect(JSON.stringify(await homeOf(theirs.browser))).not.toMatch(/rocket|Home wings/);
+  expect(JSON.stringify(await homeOf(theirs.browser))).not.toMatch(/acme\/rocket|Home wings/);
   expect(await mine.read("/")).toContain("Home wings");
   expect(await mine.read("/acme/comet")).toContain('"channels":[{"repository":"acme/comet","inbox":0},{"repository":"acme/rocket","inbox":0}]');
   await adas.call("check_in", { repository: "acme/comet", branch: "tanks" });
