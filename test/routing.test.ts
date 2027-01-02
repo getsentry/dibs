@@ -389,7 +389,7 @@ class Game {
       else if (move < 68) await this.act(agent, "searches", () => this.board.search(this.caller(agent), this.random.one(JOBS), agent.branch));
       else await this.checkIn(agent, this.random.chance(0.3) ? this.random.one(JOBS) : undefined);
     }
-    for (const agent of this.agents) {
+    for (const agent of [...this.agents, ...this.agents]) {
       vi.setSystemTime(Date.now() + 20 * SECOND);
       await this.checkIn(agent);
     }
