@@ -1,6 +1,6 @@
 import { credentials, type Env, isBlockedAccount, isBlockedRepository, type Person } from "./env.ts";
 import { findRepository, GitHubUnavailable, type Listing, type Repository, type User } from "./github.ts";
-import type { Core, Storage } from "./host.ts";
+import { CALLS_A_MINUTE, type Core, type Storage } from "./host.ts";
 import { type Counts, isOverLimit } from "./limits.ts";
 import { sha256 } from "./text.ts";
 
@@ -14,7 +14,7 @@ const LOOKUP_MS = 10 * MINUTE;
 const UNCONFIRMED_LOOKUP_MS = MINUTE / 2;
 const MISSED_LOOKUP_MS = 5 * MINUTE;
 const MOST_KEPT_LOOKUPS = 200;
-const MOST_CALLS_A_MINUTE = 120;
+const MOST_CALLS_A_MINUTE = CALLS_A_MINUTE.callers + CALLS_A_MINUTE.listeners;
 const MOST_LOOKUPS_A_MINUTE = 20;
 const MOST_LOOKUPS_AN_HOUR = 150;
 const MOST_WAITS_A_MINUTE = 6;

@@ -94,6 +94,37 @@ it("leaves a message unread, and doesn't tell about one that was read", async ()
   for (const args of [{}, { branch: "tanks" }]) expect((await poll(ada, args, cursor)).result.events).toEqual([]);
 });
 
+const listener = (session: string, baggage = `gen_ai.conversation.id=${session}`) => (cursor: string | null = null) =>
+  ask(ada, "events/poll", { name: "message.received", arguments: { repository: REPOSITORY, branch: "tanks" }, cursor }, undefined, baggage).then(({ result }) => result);
+
+it("lets a thread listen before it checks in, and tells each one on a branch only its own", async () => {
+  const [early, other] = [listener("early"), listener("other")];
+  const [began, otherBegan] = [await early(), await other()];
+  expect(began).toMatchObject({ events: [], truncated: false });
+  await as(ada, "other")("check_in", { branch: "tanks", doing: "Painting the tanks" });
+  const name = / as @([\w/-]+),/.exec(await as(ada, "early")("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }))![1]!;
+  await bob.call("post_message", { branch: "seats", text: `@${name} is the valve yours?` });
+  expect((await early(began.cursor)).events).toMatchObject([{ data: { kind: "question", agent: name } }]);
+  expect((await other(otherBegan.cursor)).events).toEqual([]);
+});
+
+it("calls the address of a thread that subscribed before it checked in", async () => {
+  await ask(ada, "events/subscribe", subscription({ branch: "tanks" }, "/early"), undefined, "gen_ai.conversation.id=early");
+  const name = / as @([\w/-]+),/.exec(await as(ada, "early")("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }))![1]!;
+  await bob.call("post_message", { branch: "seats", text: `@${name} is the valve yours?` });
+  expect((await receiver.events("/early", 1))[0]).toMatchObject({ body: { data: { kind: "question", agent: name } } });
+});
+
+it("lets many threads listen, without blocking what the person's agents do", async () => {
+  await as(ada, "one")("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
+  expect((await listener("one")()).nextPollMs).toBe(30_000);
+  expect((await listener("early")()).nextPollMs).toBe(60_000);
+  const waits = await Promise.all(Array.from({ length: 130 }, async (_, at) => (await listener(`thread-${at}`)()).nextPollMs));
+  expect(Math.max(...waits)).toBe(132_000);
+  expect((await listener("one")()).nextPollMs).toBe(132_000);
+  expect((await as(ada, "one")("check_in", { branch: "tanks" }))).toContain("Your inbox");
+});
+
 it("gives what fits, then the rest, and says when it lost its place", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
   const login = await loginOf(ada);
@@ -266,14 +297,14 @@ it("refuses an address that doesn't answer the check, one that isn't public, and
   expect(await board.sql("SELECT id FROM subscriptions")).toEqual([]);
 });
 
-it("checks an address once, takes only arguments it knows, and keeps 50 subscriptions for a person", async () => {
+it("checks an address once, takes only arguments it knows, and keeps 200 subscriptions for a person", async () => {
   for (const branch of ["tanks", "hoses"]) {
     await ada.call("check_in", { branch, doing: `Working on the ${branch}` });
     expect((await subscribe(ada, { branch }, "/same")).result).toBeDefined();
   }
   expect(receiver.checks).toEqual(["/same"]);
   expect((await subscribe(ada, { branch: "tanks", more: "x" }, "/same")).error.code).toBe(-32602);
-  await board.sql("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 48) INSERT INTO subscriptions (id, person, generation, branch, record, expires_at, told) SELECT 's' || i, person, generation, '', record, expires_at, told FROM n, (SELECT * FROM subscriptions LIMIT 1)");
+  await board.sql("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 198) INSERT INTO subscriptions (id, person, generation, branch, record, expires_at, told) SELECT 's' || i, person, generation, '', record, expires_at, told FROM n, (SELECT * FROM subscriptions LIMIT 1)");
   expect((await subscribe(ada, {}, "/same")).error.code).toBe(-32025);
   expect((await subscribe(ada, { branch: "tanks" }, "/same")).result).toBeDefined();
 });

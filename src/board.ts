@@ -24,8 +24,11 @@ const NO_LOGO_MS = DAY;
 const MOST_NEWS = 30;
 const SHOWN_PER_PERSON = 5;
 const MOST_VIEWS_A_MINUTE = 60;
-const MOST_POLLS_A_MINUTE = 60;
-const MOST_SUBSCRIBES_A_MINUTE = 60;
+const MOST_POLLS_A_MINUTE = 300;
+export const POLL_MS = 60_000;
+const POLL_FOR_AN_AGENT_MS = 30_000;
+const POLL_MS_EACH = 1_000;
+const MOST_SUBSCRIBES_A_MINUTE = 240;
 const MOST_EVENTS_AT_ONCE = 20;
 const SNAPSHOT_MS = 5 * MINUTE;
 const MOST_VIEWED_AGENTS = 200;
@@ -155,7 +158,7 @@ type HandedOver = { id: number; message: number; was: number; asked: number | nu
 type News = { message: number; handover?: HandedOver; before: Place; place: Place };
 
 export type Arrived = { id: number; thread: number; kind: "question" | "message"; at: number; agent?: string; branch?: string; handover?: number; wasFor?: string; before: Place };
-export type Received = { board: number; repository: string; messages: Arrived[]; cursor: string; hasMore: boolean; isTruncated: boolean };
+export type Received = { board: number; repository: string; messages: Arrived[]; cursor: string; hasMore: boolean; isTruncated: boolean; nextPollMs: number };
 
 export type Waiting = { agent: number; after: number; receipt: string; history: string };
 export type Due = { record: WebhookSubscriptionRecord; repository: string; messages: Arrived[]; until: Place } | { record: WebhookSubscriptionRecord; ended: Refusal };
@@ -217,6 +220,7 @@ export class Board implements Core {
       CREATE TABLE IF NOT EXISTS handovers (
         id INTEGER PRIMARY KEY AUTOINCREMENT, message INTEGER NOT NULL, person INTEGER NOT NULL, name TEXT NOT NULL, was INTEGER NOT NULL, agent INTEGER NOT NULL, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS handovers_of_a_message ON handovers (message, person);
+      CREATE TABLE IF NOT EXISTS listeners (person INTEGER NOT NULL, session TEXT NOT NULL, branch TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (person, session, branch));
       CREATE TABLE IF NOT EXISTS logo (id INTEGER PRIMARY KEY CHECK (id = 1), type TEXT NOT NULL, body TEXT NOT NULL, checked_at INTEGER NOT NULL);
     `);
     if (this.addColumn("threads", "title", "TEXT NOT NULL DEFAULT ''")) this.tagFromBeforeTopics();
@@ -782,7 +786,7 @@ export class Board implements Core {
     if ("refused" in entered) return entered;
     if (isOverLimit(this.polls, person, MOST_POLLS_A_MINUTE)) return { refused: "too_often" };
     const agents = branch === undefined ? undefined : this.agentsOn(caller, branch);
-    if (agents && !agents.length) return { refused: "no_agent" };
+    if (agents && !agents.length && !caller.session) return { refused: "no_agent" };
     this.handOver();
     for (const { id, listens_until, called_at, finished_at } of agents ?? [])
       if ((finished_at || Date.now() - called_at > ALMOST_QUIET_MS) && listens_until < Date.now() + LISTENS_MS / 2) this.sql.exec("UPDATE agents SET listens_until = ? WHERE id = ?", Date.now() + LISTENS_MS, id);
@@ -797,7 +801,18 @@ export class Board implements Core {
       cursor: `${message}-${handover}`,
       hasMore: news.length > most,
       isTruncated: cursor !== null && !after,
+      nextPollMs: Math.max(agents?.length ? POLL_FOR_AN_AGENT_MS : POLL_MS, this.listenersOf(caller, branch) * POLL_MS_EACH),
     };
+  }
+
+  private listenersOf({ id: person, session = "" }: Caller, branch = ""): number {
+    const now = Date.now();
+    const known = this.sql.exec("SELECT 1 FROM listeners WHERE person = ? AND session = ? AND branch = ? AND at > ?", person, session, branch, now - LISTENS_MS / 2).toArray();
+    if (!known.length) {
+      this.sql.exec("DELETE FROM listeners WHERE at <= ?", now - LISTENS_MS);
+      this.sql.exec("INSERT INTO listeners (person, session, branch, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (person, session, branch) DO UPDATE SET at = ?4", person, session, branch, now);
+    }
+    return this.sql.exec<{ count: number }>("SELECT count(*) AS count FROM listeners WHERE person = ? AND at > ?", person, now - LISTENS_MS).one().count;
   }
 
   private newest(): number {
@@ -859,7 +874,7 @@ export class Board implements Core {
     const entered = await this.enter(person);
     if ("refused" in entered) return entered;
     if (isOverLimit(this.subscribes, person, MOST_SUBSCRIBES_A_MINUTE)) return { refused: "too_often" };
-    if (branch !== undefined && !this.findAgent(caller, branch)) return { refused: "no_agent" };
+    if (branch !== undefined && !caller.session && !this.findAgent(caller, branch)) return { refused: "no_agent" };
     const record = this.subscriptions.find(person, id);
     return !record && this.subscriptions.isFull(person) ? { refused: "too_many" } : { record, hasAddress: this.subscriptions.hasAddress(person, url) };
   }
@@ -1259,7 +1274,7 @@ export class Board implements Core {
   private forgetAgents(people: number[]) {
     this.snapshot = undefined;
     this.subscriptions.forgetOf(people);
-    for (const table of ["tags", "handovers"]) this.sql.exec(`DELETE FROM ${table} WHERE person IN (SELECT value FROM json_each(?))`, JSON.stringify(people));
+    for (const table of ["tags", "handovers", "listeners"]) this.sql.exec(`DELETE FROM ${table} WHERE person IN (SELECT value FROM json_each(?))`, JSON.stringify(people));
     this.sql.exec("DELETE FROM delivered WHERE agent IN (SELECT id FROM agents WHERE person IN (SELECT value FROM json_each(?)))", JSON.stringify(people));
     this.sql.exec("DELETE FROM agents WHERE person IN (SELECT value FROM json_each(?))", JSON.stringify(people));
     this.sql.exec("DELETE FROM members WHERE agent NOT IN (SELECT id FROM agents)");

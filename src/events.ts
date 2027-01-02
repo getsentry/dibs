@@ -1,14 +1,12 @@
 import type { ServerExtensionContext } from "@modelcontextprotocol/server";
 import { EVENTS_EXTENSION_ID, EventsError, EventsExtension, type EventHandle, type WebhookSender, type WebhookSubscriptionRecord, type WebhookSubscriptionStore } from "@modelcontextprotocol/server/ext/events";
 import { z } from "zod";
-import type { Arrived, Due } from "./board.ts";
+import { type Arrived, type Due, POLL_MS } from "./board.ts";
 import type { Caller, Env, Person } from "./env.ts";
 import type { Place } from "./subscriptions.ts";
 import type { Repository } from "./github.ts";
 import { repositoryName } from "./text.ts";
 
-const POLL_MS = 60_000;
-const POLL_FOR_AN_AGENT_MS = 30_000;
 const MOST_EVENTS = 50;
 const SUBSCRIBED_MS = 60 * 60_000;
 const DELIVERY_MS = 40_000;
@@ -91,7 +89,7 @@ export function eventsFor(env: Env, person: Caller, asked: Asked, inBackground: 
         cursor: news.cursor,
         hasMore: news.hasMore,
         truncated: news.isTruncated,
-        nextPollMs: branch ? POLL_FOR_AN_AGENT_MS : POLL_MS,
+        nextPollMs: news.nextPollMs,
       };
     },
   });

@@ -41,7 +41,7 @@ export async function startBoard(strangersLimit = MANY, more: Record<string, str
   const port = await freePort();
   const url = `http://localhost:${port}`;
   const settings = { PUBLIC_URL: url, GITHUB_CLIENT_ID: CLIENT_ID, GITHUB_CLIENT_SECRET: CLIENT_SECRET, GITHUB_PRIVATE_KEY: PRIVATE_KEY, GITHUB_APP_SLUG: "dibs-test", GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET, ...more };
-  const limits = { strangers: strangersLimit, viewers: 600, callers: MANY, registrations: MANY, networks: MANY };
+  const limits = { strangers: strangersLimit, viewers: 600, callers: MANY, listeners: MANY, registrations: MANY, networks: MANY };
   const running = await STARTS[HOST](github, port, settings, limits);
   const sqlOf = async (kind: "Board" | "Account", id: number, query: string, ...values: unknown[]) => (await running.storageOf(kind, id))(query, ...values);
   return {

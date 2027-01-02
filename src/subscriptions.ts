@@ -7,7 +7,7 @@ const MINUTE = 60 * SECOND;
 const LEASE_MS = MINUTE;
 const RENEWED_MS = MINUTE;
 const RETRY_MS = [5 * SECOND, 20 * SECOND, 5 * MINUTE];
-const MOST_EACH = 50;
+const MOST_EACH = 200;
 const MOST_EACH_AT_ONCE = 2;
 const LAPSED_MS = 24 * 60 * MINUTE;
 
