@@ -143,6 +143,20 @@ it("tells a thread that works on two branches what's for either", async () => {
   }
 });
 
+it("doesn't tell a thread about what it wrote itself", async () => {
+  const thread = listener("echo");
+  const echo = as(ada, "echo");
+  await bob.call("post_message", { branch: "seats", channel: "#valves", about: "Which valve", text: "The red one leaks" });
+  await echo("post_message", { branch: "hoses", channel: "#valves", text: "Mine is red too" });
+  await echo("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
+  const { cursor } = await thread();
+  await echo("post_message", { branch: "tanks", channel: "#valves", text: "The blue one is fine" });
+  expect((await thread(cursor)).events).toEqual([]);
+  await bob.call("read_channel", { branch: "seats", channel: "#valves" });
+  await bob.call("post_message", { branch: "seats", channel: "#valves", text: "Then take the blue one" });
+  expect((await thread(cursor)).events).toHaveLength(1);
+});
+
 it("calls the address of a thread that subscribed before it checked in", async () => {
   await ask(ada, "events/subscribe", subscription({ branch: "tanks" }, "/early"), undefined, "gen_ai.conversation.id=early");
   const name = / as @([\w/-]+),/.exec(await as(ada, "early")("check_in", { branch: "tanks", doing: "Welding the fuel tanks" }))![1]!;

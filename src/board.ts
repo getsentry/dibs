@@ -868,7 +868,11 @@ export class Board implements Core {
 
   private waitingFor(person: number, agents: Agent[] | undefined, after: number): number[] {
     if (!agents) return this.unreadByAll(person, after);
-    return [...new Set(agents.flatMap((agent) => this.unread(agent, after).filter(isLoud).map(({ id }) => id)))].sort((a, b) => a - b);
+    const waiting = [...new Set(agents.flatMap((agent) => this.unread(agent, after).filter(isLoud).map(({ id }) => id)))].sort((a, b) => a - b);
+    const own = agents.filter(({ session }) => session).map(({ id }) => id);
+    if (!waiting.length || own.length < 2) return waiting;
+    const written = new Set(this.sql.exec<{ id: number }>("SELECT id FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND agent IN (SELECT value FROM json_each(?))", JSON.stringify(waiting), JSON.stringify(own)).toArray().map(({ id }) => id));
+    return waiting.filter((id) => !written.has(id));
   }
 
   private eventsOf({ person, branch, told }: Subscription): News[] {
@@ -948,8 +952,10 @@ export class Board implements Core {
   private describeArrived({ id, thread, text, at }: Message, person: number, readers: Agent[] | undefined): Omit<Arrived, "before"> {
     if (!readers) return { id, thread, kind: asksBack(text) ? "question" : "message", at };
     const holds = (reader: Agent) => this.unread(reader, id - 1).some((one) => one.id === id);
-    const asked = () => this.sql.exec<Agent>("SELECT agents.* FROM tags JOIN agents ON agents.id = coalesce(tags.agent, tags.picked) WHERE tags.message = ? AND tags.person = ?", id, person).toArray()[0];
-    const agent = readers.length > 1 ? (readers.find(holds) ?? readers[0]) : (readers[0] ?? asked());
+    const asked = this.sql.exec<Agent>("SELECT agents.* FROM tags JOIN agents ON agents.id = coalesce(tags.agent, tags.picked) WHERE tags.message = ? AND tags.person = ?", id, person).toArray()[0];
+    const picked = () => this.sql.exec<{ picked: number | null }>("SELECT picked FROM tags WHERE message = ? AND person = ? AND picked IS NOT NULL", id, person).toArray()[0]?.picked;
+    const named = () => [picked(), asked?.id].map((wanted) => readers.find((reader) => reader.id === wanted)).find(Boolean);
+    const agent = readers.length > 1 ? (readers.find(holds) ?? named() ?? readers[0]) : (readers[0] ?? asked);
     return { id, thread, kind: asksBack(text) ? "question" : "message", at, ...(agent ? { agent: addressOf(agent.name), branch: agent.branch } : {}) };
   }
 
