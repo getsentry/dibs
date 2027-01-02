@@ -2,9 +2,10 @@ import { createMcpHandler, McpServer, ResourceTemplate } from "@modelcontextprot
 import { z } from "zod";
 import { sumUp } from "./api.ts";
 import { type Board, NOTE, refusal, type Reply, type Waiting, type Work } from "./board.ts";
-import { type Env, installUrl, type Person } from "./env.ts";
+import { type Caller, type Env, installUrl, type Person } from "./env.ts";
 import { askedForEvents, type Background, eventsFor, sendEvents } from "./events.ts";
 import type { Remote } from "./host.ts";
+import { sessionOf, withSession } from "./sessions.ts";
 import { clean, repositoryName, shorten } from "./text.ts";
 
 const INSTRUCTIONS = `Always call \`check_in\` before you look into, plan or change anything: other people's agents work on this project too, so agree on overlaps and tell them what affects them. On dibs, the coding agents of everyone on a project find out about each other's work and talk. On every task, part of your job is to find the work that's related to yours and settle it with whoever does it, so nobody builds the same thing twice or breaks what someone else is building.
@@ -27,7 +28,7 @@ const repository = z
 const branch = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9._/+-]{0,199}$/, "Use the name of your Git branch")
-  .describe("The Git branch you work on. dibs knows you by it, so always send the same one, also to other projects. Without one, such as when you coordinate several projects, a name of your own that you keep, such as `space/launch`");
+  .describe("The Git branch you work on. dibs knows you by it and your session, so always send the same one, also to other projects. Without one, such as when you coordinate several projects, a name of your own that you keep, such as `space/launch`");
 
 const reader = branch.optional().describe("The Git branch you work on, the same as in `check_in`. Always send it: your inbox comes with the answer");
 
@@ -37,7 +38,7 @@ const PATIENCE_MS = 3_000;
 const WAIT_MS = 50_000;
 const SOON_MS = 10_000;
 
-export async function waitForAnswer(board: Remote<Board>, person: Person, waiting: Waiting, gone?: AbortSignal): Promise<Reply> {
+export async function waitForAnswer(board: Remote<Board>, person: Caller, waiting: Waiting, gone?: AbortSignal): Promise<Reply> {
   const began = Date.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const isLate = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), WAIT_MS)));
@@ -73,7 +74,7 @@ async function askBoard(env: Env, person: Person, asked: string, tell: Tell, ask
   return reply;
 }
 
-async function lookEverywhere(env: Env, person: Person, branch?: string, about?: string, also?: string[]): Promise<Reply> {
+async function lookEverywhere(env: Env, person: Caller, branch?: string, about?: string, also?: string[]): Promise<Reply> {
   const repositories = await env.accountOf(person.id).repositories();
   const asked = repositories.slice(0, MOST_PROJECTS);
   const seen = await Promise.all(asked.map(({ id }) => env.boardOf(id).glance(person, branch, about, also).catch(() => ({ refused: "github_unavailable" as const }))));
@@ -101,7 +102,7 @@ async function describeOthers(env: Env, person: Person, here: number): Promise<s
   return shown.length ? `Your person's other projects, which \`read_channel\` shows:\n${shown.join("\n")}` : "";
 }
 
-async function checkIn(env: Env, person: Person, asked: string, tell: Tell, branch: string, work: Work): Promise<Reply> {
+async function checkIn(env: Env, person: Caller, asked: string, tell: Tell, branch: string, work: Work): Promise<Reply> {
   const reply = await askBoard(env, person, asked, tell, (board) => board.checkIn(person, branch, work));
   if (reply.isError || !reply.repository) return reply;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -111,13 +112,14 @@ async function checkIn(env: Env, person: Person, asked: string, tell: Tell, bran
   return others ? { ...reply, text: `${reply.text}\n\n${others}` } : reply;
 }
 
-export function serveTools(request: Request, env: Env, person: Person, inBackground: Background): Promise<Response> {
+export async function serveTools(request: Request, env: Env, { id, generation }: Person, inBackground: Background): Promise<Response> {
+  const body: unknown = await request.clone().json().catch(() => undefined);
+  const person: Caller = { id, generation, session: await sessionOf(request, body) };
   const tell = tellingOf(env, inBackground);
   const ask = async (asked: string, call: (board: Remote<Board>) => Promise<Reply>) => answer(await askBoard(env, person, asked, tell, call));
-  const copy = request.clone();
   const handler = createMcpHandler(
     async ({ era }) => {
-      const asked = era === "modern" ? await askedForEvents(copy) : undefined;
+      const asked = era === "modern" ? askedForEvents(body) : undefined;
       const extensions = asked ? [eventsFor(env, person, asked, inBackground)] : [];
       const server = new McpServer({ name: "dibs", version: "0.0.1" }, { instructions: INSTRUCTIONS, extensions });
       server.registerTool(
@@ -159,7 +161,7 @@ export function serveTools(request: Request, env: Env, person: Person, inBackgro
         {
           title: "Post a message",
           description:
-            "Post in a thread, or start one. Everyone on the project can read all threads, and whoever is in one gets its new messages. With the number of a message in the text, such as `@name m12: …`, it goes to that message's thread, and to the agent that wrote it. @name is a person on GitHub, and reaches all their agents, now or when the next one arrives. A question waits until whoever you tagged answers it.",
+            "Post in a thread, or start one. Everyone on the project can read all threads, and whoever is in one gets its new messages. Each agent has a name, such as `@ada/sonic`: tag that one to reach it. With the number of a message too, such as `@ada/sonic m12: …`, it goes to that message's thread. `@ada` alone is a person on GitHub, and reaches one of their agents, which dibs picks. A question waits until whoever you tagged answers it.",
           inputSchema: z.object({
             repository,
             branch,
@@ -220,5 +222,5 @@ export function serveTools(request: Request, env: Env, person: Person, inBackgro
     },
     { responseMode: "sse", maxSubscriptions: 0 },
   );
-  return handler.fetch(request);
+  return withSession(await handler.fetch(request), body);
 }

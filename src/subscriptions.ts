@@ -1,5 +1,5 @@
 import type { WebhookSubscriptionRecord } from "@modelcontextprotocol/server/ext/events";
-import type { Person } from "./env.ts";
+import type { Caller } from "./env.ts";
 import type { Sql } from "./host.ts";
 
 const SECOND = 1_000;
@@ -11,11 +11,11 @@ const MOST_EACH = 50;
 const MOST_EACH_AT_ONCE = 2;
 const LAPSED_MS = 24 * 60 * MINUTE;
 
-export type Subscription = { id: string; person: Person; branch: string; record: WebhookSubscriptionRecord; told: number; tries: number };
+export type Subscription = { id: string; person: Caller; branch: string; record: WebhookSubscriptionRecord; told: number; tries: number };
 
-type Row = { id: string; person: number; generation: number; branch: string; record: string; told: number; tries: number };
+type Row = { id: string; person: number; generation: number; branch: string; session: string; record: string; told: number; tries: number };
 
-const asSubscription = ({ id, person, generation, branch, record, told, tries }: Row): Subscription => ({ id, person: { id: person, generation }, branch, record: JSON.parse(record), told, tries });
+const asSubscription = ({ id, person, generation, branch, session, record, told, tries }: Row): Subscription => ({ id, person: { id: person, generation, session }, branch, record: JSON.parse(record), told, tries });
 
 export class Subscriptions {
   constructor(private readonly sql: Sql) {}
@@ -41,10 +41,10 @@ export class Subscriptions {
     return this.sql.exec<{ count: number }>("SELECT count(*) AS count FROM subscriptions WHERE person = ? AND expires_at > ?", person, Date.now()).one().count >= MOST_EACH;
   }
 
-  keep({ id: person, generation }: Person, branch: string, record: WebhookSubscriptionRecord, told: number, isCareful: boolean) {
+  keep({ id: person, generation, session = "" }: Caller, branch: string, record: WebhookSubscriptionRecord, told: number, isCareful: boolean) {
     this.sql.exec(
-      `INSERT INTO subscriptions (id, person, generation, branch, record, expires_at, told, tries) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?10)
-       ON CONFLICT (id) DO UPDATE SET generation = excluded.generation, record = excluded.record, expires_at = excluded.expires_at,
+      `INSERT INTO subscriptions (id, person, generation, branch, record, expires_at, told, tries, session) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?10, ?11)
+       ON CONFLICT (id) DO UPDATE SET generation = excluded.generation, session = excluded.session, record = excluded.record, expires_at = excluded.expires_at,
          next_at = CASE WHEN renewed_at > ?8 THEN next_at ELSE 0 END, renewed_at = CASE WHEN renewed_at > ?8 THEN renewed_at ELSE ?9 END`,
       record.id,
       person,
@@ -56,6 +56,7 @@ export class Subscriptions {
       Date.now() - RENEWED_MS,
       Date.now(),
       isCareful ? 1 : 0,
+      session,
     );
     this.sql.exec("DELETE FROM subscriptions WHERE id IN (SELECT id FROM subscriptions WHERE person = ? ORDER BY expires_at DESC LIMIT -1 OFFSET ?)", person, MOST_EACH);
   }

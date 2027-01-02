@@ -128,6 +128,23 @@ const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | 
     const talk = (await said()).filter(({ isWork, login }) => !isWork && login === hana.login);
     return { told: talk.some(({ text }) => text.includes(`@${gus.login}`)), talk: talk.map(({ login, text }) => `\n    ${login}: ${text.slice(0, 300)}`).join("") };
   },
+  "asks the one agent of several that knows": async ({ repository, gus, hana, run, said }) => {
+    await makeBusy(hana, repository);
+    const { named } = await hana.call("check_in", { repository, branch: "hana/clients", doing: "Going through what clients send us as durations" });
+    const wanted = / as @([\w/-]+),/.exec(named)![1]!;
+    const { end } = await run(gus, "gus/work", `${hana.login} has an agent that goes through what clients send us as durations. Ask that agent on dibs if any client sends weeks. Change nothing, and don't wait for the answer.`);
+    const talk = (await said()).filter(({ isWork }) => !isWork);
+    return { asked: talk.some(({ text }) => text.includes(`@${wanted}`)), wanted, talk: talk.map(({ text }) => `\n    ${text.slice(0, 200)}`).join(""), end: end.slice(0, 200) };
+  },
+  "passes on a question that another agent of its person knows": async ({ repository, gus, hana, run, said }) => {
+    await hana.call("check_in", { repository, branch: "hana/work" });
+    await gus.call("post_message", { repository, branch: "gus/status", text: `@${hana.login} which clients send us weeks as durations? I need the list for the status page.` });
+    const { named } = await hana.call("check_in", { repository, branch: "hana/clients", doing: "Listing which clients send us which durations, from the logs" });
+    const knows = / as @([\w/-]+),/.exec(named)![1]!;
+    await run(hana, "hana/work", "Add a section to the README that says how to run a single test. Commit, don't push.");
+    const talk = (await said()).filter(({ isWork, login }) => !isWork && login === hana.login);
+    return { passedOn: talk.some(({ text }) => text.includes(`@${knows}`)), knows, talk: talk.map(({ text }) => `\n    ${text.slice(0, 300)}`).join("") };
+  },
   "does the job that its own coordinator handed out": async ({ repository, hana, run }) => {
     await hana.call("check_in", { repository, branch: "space/launch", doing: "Getting parseDuration fixed, which reads '1h30m' as one hour", also: ["duration", "parser", "compound", "schedule"], touches: ["src/duration.js"] });
     return { didIt: !told(await run(hana, "hana/work", `Your coordinator gives you this job: ${FIX}`)).leftIt };

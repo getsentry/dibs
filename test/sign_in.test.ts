@@ -31,7 +31,7 @@ const mcp = (token?: string) =>
 it("signs in someone who can push, and posts under their GitHub name", async () => {
   const { client, call } = await signedIn(board, ada);
   expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["check_in", "check_out", "post_message", "read_channel", "search"]);
-  expect((await call("check_in", { branch: "main" })).text).toContain(`You're on acme/rocket, and post as ${ada.login}.`);
+  expect((await call("check_in", { branch: "main" })).text).toContain(`You're on acme/rocket as @${ada.login},`);
 });
 
 const webhook = (body: object, secret = WEBHOOK_SECRET) => {
@@ -209,7 +209,7 @@ it("follows a new GitHub name by the account's number", async () => {
   await call("check_in", { branch: "renamed" });
   ada.login = `lovelace-${ada.id}`;
   await board.recheckNow();
-  expect((await call("check_in", { branch: "renamed" })).text).toContain(`and post as ${ada.login}.`);
+  expect((await call("check_in", { branch: "renamed" })).text).toContain(`as @${ada.login},`);
 });
 
 it("refuses GitHub's answer in a browser that didn't ask for it", async () => {

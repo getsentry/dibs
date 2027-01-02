@@ -2,7 +2,7 @@ import type { ServerExtensionContext } from "@modelcontextprotocol/server";
 import { EVENTS_EXTENSION_ID, EventsError, EventsExtension, type EventHandle, type WebhookSender, type WebhookSubscriptionRecord, type WebhookSubscriptionStore } from "@modelcontextprotocol/server/ext/events";
 import { z } from "zod";
 import type { Arrived, Due } from "./board.ts";
-import type { Env, Person } from "./env.ts";
+import type { Caller, Env, Person } from "./env.ts";
 import type { Repository } from "./github.ts";
 import { repositoryName } from "./text.ts";
 
@@ -43,7 +43,8 @@ const payloadSchema = z.object({
   thread: z.string().describe("Its thread, such as t12"),
   message: z.string().describe("Its number, such as m51"),
   kind: z.enum(["question", "message"]).describe("If it asks something"),
-  branch: z.string().optional().describe("The branch that was asked for"),
+  agent: z.string().optional().describe("Which of your person's agents it's for, such as ada/sonic. Without it: for any of them"),
+  branch: z.string().optional().describe("The Git branch that agent checked in with"),
 });
 
 const described = {
@@ -54,10 +55,10 @@ const described = {
   delivery: { push: false },
 } as const;
 
-const asEvent = (board: number, repository: string, { id, thread, kind, at }: Arrived, branch?: string) => ({
+const asEvent = (board: number, repository: string, { id, thread, kind, at, agent, branch }: Arrived) => ({
   eventId: `${board}-m${id}`,
   timestamp: new Date(at).toISOString(),
-  data: { repository, thread: `t${thread}`, message: `m${id}`, kind, ...(branch ? { branch } : {}) },
+  data: { repository, thread: `t${thread}`, message: `m${id}`, kind, ...(agent ? { agent } : {}), ...(branch ? { branch } : {}) },
 });
 
 const webhooks = (env: Env, store: WebhookSubscriptionStore, webhookSender: WebhookSender = env.sendWebhook) => ({
@@ -69,22 +70,22 @@ const webhooks = (env: Env, store: WebhookSubscriptionStore, webhookSender: Webh
   onerror: (error: Error) => console.warn("event_failed", error.message),
 });
 
-export async function askedForEvents(request: Request): Promise<Asked | undefined> {
-  const { data } = declared.safeParse(await request.json().catch(() => undefined));
+export function askedForEvents(body: unknown): Asked | undefined {
+  const { data } = declared.safeParse(body);
   return data && { method: data.method, args: data.params.arguments, url: data.params.delivery?.url ?? "", cursor: data.params.cursor ?? null };
 }
 
-export function eventsFor(env: Env, person: Person, asked: Asked, inBackground: Background): EventsExtension {
+export function eventsFor(env: Env, person: Caller, asked: Asked, inBackground: Background): EventsExtension {
   if (asked.method === "events/subscribe" || asked.method === "events/unsubscribe") return new Subscribing(env, person, asked, inBackground);
   const events = new EventsExtension({ ...webhooks(env, NO_STORE), defaultNextPollMs: POLL_MS, getPrincipal: () => String(person.id) });
   events.registerEvent(NAME, {
     ...described,
     async check({ maxEvents = MOST_EVENTS }, { repository, branch }, cursor) {
       const { id } = await findProject(env, person, repository);
-      const news = await env.boardOf(id).received(person.id, branch, cursor, Math.min(maxEvents, MOST_EVENTS));
+      const news = await env.boardOf(id).received(person, branch, cursor, Math.min(maxEvents, MOST_EVENTS));
       if ("refused" in news) throw refusalOf(news.refused);
       return {
-        events: news.messages.map((message) => asEvent(news.board, news.repository, message, branch)),
+        events: news.messages.map((message) => asEvent(news.board, news.repository, message)),
         cursor: news.cursor,
         hasMore: news.hasMore,
         truncated: news.isTruncated,
@@ -109,7 +110,7 @@ class Subscribing extends EventsExtension {
   private kept: WebhookSubscriptionRecord | undefined;
   private isAnswered = false;
 
-  constructor(env: Env, person: Person, { method, args, url, cursor }: Asked, private readonly inBackground: Background) {
+  constructor(env: Env, person: Caller, { method, args, url, cursor }: Asked, private readonly inBackground: Background) {
     const { repository = "", branch } = inputSchema.partial().safeParse(args).data ?? {};
     let finding: Promise<number> | undefined;
     const project = () => (finding ??= findProject(env, person, repository).then(({ id }) => id));
@@ -118,7 +119,7 @@ class Subscribing extends EventsExtension {
         if (this.isAnswered) return this.kept;
         const board = env.boardOf(await project());
         if (method === "events/unsubscribe") return board.ownSubscription(person.id, id);
-        const found = await board.subscription(person.id, branch, id, url);
+        const found = await board.subscription(person, branch, id, url);
         if ("refused" in found) throw refusalOf(found.refused);
         this.hasAddress = found.hasAddress;
         const isNew = !found.record || found.record.expiresAt <= Date.now();
@@ -139,7 +140,7 @@ class Subscribing extends EventsExtension {
       if (this.isAnswered) return { status: GONE, body: "" };
       return this.hasAddress ? { status: 200, body: JSON.stringify({ challenge: JSON.parse(request.body).challenge }) } : env.sendWebhook(request);
     };
-    super({ ...webhooks(env, store, send), getPrincipal: () => String(person.id) });
+    super({ ...webhooks(env, store, send), getPrincipal: () => (branch && person.session ? `${person.id}:${person.session}` : String(person.id)) });
     this.event = this.registerEvent(NAME, { ...described, emitOnly: true, replay: false });
   }
 
@@ -195,7 +196,6 @@ async function sendTo(env: Env, repository: number, { id, person }: { id: string
 
 async function deliver(env: Env, board: number, due: Due): Promise<number | undefined> {
   const { id } = due.record;
-  const args = inputSchema.safeParse(due.record.arguments).data;
   const arrived = new Set<string>();
   let record: WebhookSubscriptionRecord | undefined = { ...due.record, expiresAt: Math.min(due.record.expiresAt, Date.now() + LEASED_MS) };
   const remove = () => env.boardOf(board).removeSubscription(id);
@@ -217,7 +217,7 @@ async function deliver(env: Env, board: number, due: Due): Promise<number | unde
   const events = new EventsExtension({ ...webhooks(env, store, send), getPrincipal: () => null });
   const event = events.registerEvent(NAME, { ...described, emitOnly: true, replay: false });
   if ("ended" in due) await event.terminate(refusalOf(due.ended) as EventsError, { subscriptionId: id });
-  else for (const message of due.messages) await event.emit(asEvent(board, due.repository, message, args?.branch));
+  else for (const message of due.messages) await event.emit(asEvent(board, due.repository, message));
   await events.settled({ signal: AbortSignal.timeout(DELIVERY_MS) }).catch((error) => console.warn("event_failed", String(error)));
   record = undefined;
   if ("ended" in due) return undefined;

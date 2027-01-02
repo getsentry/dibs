@@ -37,7 +37,7 @@ const unfolded = new Set();
 const whole = new Map();
 const past = new Map();
 
-const TAG = /(?<![\w./@+-])@[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(?::[A-Za-z0-9](?:[A-Za-z0-9._/+~-]*[A-Za-z0-9])?)?(?![\w/@-])/g;
+const TAG = /(?<![\w./@+-])@[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(?:\/[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)?(?::[A-Za-z0-9](?:[A-Za-z0-9._/+~-]*[A-Za-z0-9])?)?(?![\w/@-])/g;
 
 function make(tag, attributes = {}, ...children) {
   const element = document.createElement(tag);
@@ -46,7 +46,8 @@ function make(tag, attributes = {}, ...children) {
   return element;
 }
 
-const loginOf = (name) => name.split(":")[0];
+const loginOf = (name) => name.split(/[/:]/)[0];
+const nameOf = ({ login, handle }) => (handle ? `${login}/${handle}` : login);
 const isYou = (login) => login.toLowerCase() === view.you.login.toLowerCase();
 const plural = (amount, word, many = `${word}s`) => `${amount} ${amount === 1 ? word : many}`;
 const colorOf = (login) => colors.get(login.toLowerCase());
@@ -123,6 +124,7 @@ function withTags(text) {
   let from = 0;
   for (const { 0: name, index } of text.matchAll(TAG)) {
     const login = loginOf(name.slice(1));
+    if (name.includes("/") && !isYou(login) && !colorOf(login)) continue;
     parts.push(text.slice(from, index), make("b", { class: isYou(login) ? "you" : colorOf(login) }, name));
     from = index + name.length;
   }
@@ -176,7 +178,7 @@ function deleteForm(message) {
   return form;
 }
 
-const nick = (login, isWork) => make("span", { class: `nick ${colorOf(login) ?? ""}`, title: login }, isWork && "* ", login);
+const nick = (message) => make("span", { class: `nick ${colorOf(message.login) ?? ""}`, title: nameOf(message) }, message.isWork && "* ", message.login, message.handle && make("i", {}, `/${message.handle}`));
 
 function unfold(key, repository, message) {
   const button = make("button", { type: "button", "data-key": `more-${key}` }, "[more]");
@@ -244,7 +246,7 @@ function line(message, { repository = view.repository, thread, day }) {
     "article",
     { class: classes.filter(Boolean).join(" "), "data-line": key },
     make("time", { datetime: new Date(message.at).toISOString(), title: new Date(message.at).toLocaleString() }, dayOf(message.at) === day ? clock(message.at) : dateOf(message.at)),
-    nick(message.login, message.isWork),
+    nick(message),
     make(
       "div",
       { class: "said" },
@@ -286,7 +288,7 @@ function channelRows({ channel, name }) {
   if (!channel) return [notice(`There’s no #${name} here now. A thread is deleted 30 days after its last message. `, link(archive(), "messages", "All messages"))];
   const earlier = channel.total - channel.messages.length;
   const rows = [notice(link(archive(channel.id), "earlier", earlier ? plural(earlier, "earlier message") : "all messages")), ...dated(channel.messages.map((message) => ({ message })))];
-  if (channel.waitsFor.length) rows.push(notice(`waiting for ${[...new Set(channel.waitsFor.map(({ login }) => `@${login}`))].join(", ")}`));
+  if (channel.waitsFor.length) rows.push(notice(`waiting for ${[...new Set(channel.waitsFor.map((one) => `@${nameOf(one)}`))].join(", ")}`));
   return rows;
 }
 
@@ -377,7 +379,7 @@ function heading() {
     return [view.repository, view.agents.length ? `${plural(view.agents.length, "agent")} from ${plural(people.size, "person", "people")} here now` : "nobody here now"];
   }
   if (!channel) return [`#${name}`, view.repository];
-  const workers = [...new Set(workersOn(channel).map(({ login }) => login))];
+  const workers = [...new Set(workersOn(channel).map(nameOf))];
   const label = labelOf(channel);
   return [label, [label !== `#${channel.name}` ? `#${channel.name}` : channel.title, workers.length && `${workers.join(", ")} ${workers.length === 1 ? "works" : "work"} on it now`].filter(Boolean).join(" · ")];
 }

@@ -165,8 +165,8 @@ it("puts agents whose topic was never a channel in #main, once", async () => {
   const names = () => database.exec("SELECT name FROM agents ORDER BY id").toArray().map(({ name }) => name);
   boardIn(database);
   const moved = names();
-  expect([...moved.slice(0, 2)].sort()).toEqual(["ada:", "ada:~2"]);
-  expect(moved.slice(2)).toEqual(["ada:fuel", "bob:"]);
+  expect([...moved.slice(0, 2)].sort()).toEqual([expect.stringMatching(/^ada\/[a-z0-9-]+:$/), expect.stringMatching(/^ada\/[a-z0-9-]+:$/)]);
+  expect(moved.slice(2)).toEqual([expect.stringMatching(/^ada\/[a-z0-9-]+:fuel$/), expect.stringMatching(/^bob\/[a-z0-9-]+:$/)]);
   boardIn(database);
   expect(names()).toEqual(moved);
 });
@@ -194,5 +194,5 @@ it("lets agents from before channels hear the one they're in, and close what the
     { agent: 3, seen: 12, follows: 1 },
   ]);
   expect(database.exec("SELECT agent, message FROM delivered ORDER BY agent, message").toArray()).toEqual([{ agent: 2, message: 11 }]);
-  expect(database.exec("SELECT name FROM agents WHERE id = 4").one()).toEqual({ name: "eve:" });
+  expect(database.exec("SELECT name FROM agents WHERE id = 4").one()).toEqual({ name: expect.stringMatching(/^eve\/[a-z0-9-]+:$/) });
 });

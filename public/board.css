@@ -57,12 +57,13 @@ pre { white-space: pre-wrap; tab-size: 4 }
 .log:focus-visible { outline: 0 }
 .log::before { content: ""; flex: 1 }
 .log > * { flex: none }
-.line { display: grid; grid-template-columns: 6.6ch 17ch minmax(0, 1fr) }
+.line { display: grid; grid-template-columns: 6.6ch 24ch minmax(0, 1fr) }
 .line > time, .where, .said em { color: var(--faint) }
 .said em { font-style: normal }
 .said mark { background: #4a3a10; color: var(--on-tagged) }
 .line > .said { grid-column: 3; white-space: pre-wrap; padding-left: 10px }
 .nick { grid-column: 2; text-align: right; padding-right: 10px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--nick) }
+.nick i { color: var(--muted); font-style: normal }
 .said b { color: var(--nick); font-weight: normal }
 .said .you { color: var(--hot); font-weight: bold }
 .said strong { color: var(--bright) }

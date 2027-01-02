@@ -31,8 +31,8 @@ beforeEach(async () => {
   [ada, bob] = await Promise.all([mate("ada"), mate("bob")]);
 });
 
-async function ask(one: One, method: string, params: Record<string, unknown> = {}, extensions: Record<string, unknown> | null = { [EVENTS]: {} }) {
-  const about = { "io.modelcontextprotocol/protocolVersion": VERSION, "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" }, "io.modelcontextprotocol/clientCapabilities": extensions ? { extensions } : {} };
+async function ask(one: One, method: string, params: Record<string, unknown> = {}, extensions: Record<string, unknown> | null = { [EVENTS]: {} }, baggage?: string) {
+  const about = { ...(baggage ? { baggage } : {}), "io.modelcontextprotocol/protocolVersion": VERSION, "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" }, "io.modelcontextprotocol/clientCapabilities": extensions ? { extensions } : {} };
   const response = await fetch(`${board.url}/mcp`, {
     method: "POST",
     headers: {
@@ -52,7 +52,7 @@ async function ask(one: One, method: string, params: Record<string, unknown> = {
 const poll = async (one: One, args: Record<string, unknown>, cursor: string | null = null, more: Record<string, unknown> = {}) => ask(one, "events/poll", { name: "message.received", arguments: { repository: REPOSITORY, ...args }, cursor, ...more });
 const subscription = (args: Record<string, unknown>, path = "/", secret = SECRET) => ({ name: "message.received", arguments: { repository: REPOSITORY, ...args }, delivery: { mode: "webhook", url: receiver.origin + path, secret } });
 const subscribe = async (one: One, args: Record<string, unknown>, path?: string, secret?: string) => ask(one, "events/subscribe", subscription(args, path, secret));
-const loginOf = (one: One) => one.call("check_in", { branch: "who" }).then(({ text }) => /post as ([\w-]+)/.exec(text)![1]!);
+const loginOf = (one: One) => one.call("check_in", { branch: "who" }).then(({ text }) => / as @([\w-]+)/.exec(text)![1]!);
 
 it("offers events only to a client that says it knows them", async () => {
   const known = await ask(ada, "server/discover");
@@ -76,7 +76,7 @@ it("says that an agent was asked and answered, but not what was written", async 
   await bob.call("post_message", { branch: "seats", text: `@${await loginOf(ada)} is the secret valve yours?` });
   const message = `m${(await board.sql("SELECT max(id) AS id FROM messages"))[0].id}`;
   const { result } = await poll(ada, { branch: "tanks" }, began.cursor);
-  expect(result.events).toEqual([{ eventId: `42-${message}`, name: "message.received", timestamp: expect.any(String), data: { repository: REPOSITORY, thread: expect.stringMatching(/^t\d+$/), message, kind: "question", branch: "tanks" } }]);
+  expect(result.events).toEqual([{ eventId: `42-${message}`, name: "message.received", timestamp: expect.any(String), data: { repository: REPOSITORY, thread: expect.stringMatching(/^t\d+$/), message, kind: "question", agent: expect.stringMatching(/^[\w-]+\/[a-z0-9-]+$/), branch: "tanks" } }]);
   expect(JSON.stringify(result)).not.toContain("secret");
   expect((await poll(ada, { branch: "tanks" }, result.cursor)).result.events).toEqual([]);
   const asked = (await poll(bob, { branch: "seats" })).result.cursor;
@@ -135,7 +135,7 @@ it("calls the address of whoever a message is for, signed, and nobody else's", a
   expect(event!.text).not.toContain("secret");
   expect(receiver.got("/bob")).toEqual([]);
   await ada.call("post_message", { branch: "tanks", text: `${message}: yes, it's mine` });
-  expect((await receiver.events("/bob", 1))[0]!.body.data).toEqual({ repository: REPOSITORY, thread: expect.any(String), message: await lastMessage(), kind: "message" });
+  expect((await receiver.events("/bob", 1))[0]!.body.data).toEqual({ repository: REPOSITORY, thread: expect.any(String), message: await lastMessage(), kind: "message", agent: expect.stringContaining("/"), branch: "seats" });
 });
 
 it("sends a message again that didn't arrive, also after the subscription was renewed", async () => {
@@ -203,6 +203,24 @@ it("doesn't let one person's addresses that don't answer hold up another's", asy
   await cleo.call("post_message", { branch: "wings", text: `@${adas} @${bobs} are the wings yours?` });
   await receiver.events("/free", 1);
   expect(receiver.got("/stuck/3")).toEqual([]);
+});
+
+it("follows each session on a branch, and all of them for an app that doesn't say which", async () => {
+  const of = (session: string) => `gen_ai.conversation.id=${session}`;
+  const names = [];
+  for (const session of ["one", "two"]) {
+    const { result } = await ask(ada, "tools/call", { name: "check_in", arguments: { repository: REPOSITORY, branch: "main" } }, null, of(session));
+    names.push(/ as @([\w-]+\/[a-z0-9-]+),/.exec(result.content[0].text)![1]!);
+  }
+  const ids = new Set<string>();
+  for (const session of ["one", "two", undefined]) ids.add((await ask(ada, "events/subscribe", subscription({ branch: "main" }, session ? "/each" : "/any"), undefined, session && of(session))).result.id);
+  expect(ids.size).toBe(3);
+  await bob.call("check_in", { branch: "seats" });
+  for (const name of names) await bob.call("post_message", { branch: "seats", text: `@${name} hello` });
+  expect((await receiver.events("/each", 2)).map(({ body }) => body.data.agent).sort()).toEqual([...names].sort());
+  expect((await receiver.events("/any", 2)).map(({ body }) => body.data.agent).sort()).toEqual([...names].sort());
+  expect((await ask(ada, "events/unsubscribe", subscription({ branch: "main" }, "/each"), undefined, of("one"))).result).toBeDefined();
+  expect(await board.sql("SELECT id FROM subscriptions")).toHaveLength(2);
 });
 
 it("ends when the app unsubscribes, and when the address is gone", async () => {

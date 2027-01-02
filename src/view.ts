@@ -27,6 +27,7 @@ export type BoardView = {
     id: number;
     person: number;
     login: string;
+    handle: string;
     name: string;
     topic: string;
     isGuest: boolean;

@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { Board } from "../src/board.ts";
+import { NINETIES } from "../src/nineties.ts";
 import type { Env } from "../src/env.ts";
 import type { Storage } from "../src/host.ts";
 import { Database } from "../src/hosts/node/database.ts";
@@ -312,6 +313,9 @@ export class App {
   }
 }
 
+const HANDLES = new Set(NINETIES);
+export const withoutHandles = (text: string) => text.replace(/(?<=\b[\w-]+)\/([a-z0-9-]+)/g, (all, handle) => (HANDLES.has(handle) ? "" : all));
+
 export async function signedIn(board: TestBoard, account: Account) {
   const app = new App(board);
   const browser = new Browser(board, account);
@@ -319,7 +323,8 @@ export async function signedIn(board: TestBoard, account: Account) {
   const client = await app.connect();
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const result = (await client.callTool({ name, arguments: { repository: REPOSITORY, ...args } }, { timeout: 60_000 } as any)) as any;
-    return { text: result.content[0].text as string, isError: result.isError === true };
+    const named = result.content[0].text as string;
+    return { text: withoutHandles(named), named, isError: result.isError === true };
   };
   return { app, browser, client, call };
 }
