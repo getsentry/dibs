@@ -111,14 +111,17 @@ class Game {
     return readers.length > 0 && !named ? true : readers.some(({ name }) => [named, holder, ...had].some((agent) => agent?.address === name.split(":")[0]));
   }
 
+  private isOpen({ message, person, isClosed, mayBeClosed }: Tag): boolean {
+    return !isClosed && (!mayBeClosed || this.database.exec("SELECT 1 FROM tags WHERE message = ? AND person = ? AND answered = 0", message, person).toArray().length > 0);
+  }
+
   private handOver(): { tag: Tag; heir: Agent }[] {
     const isLeft = (tag: Tag) => !this.ownerOf(tag) && Date.now() - tag.at < DAY;
     return this.tags.filter(isLeft).flatMap((tag) => {
       const owner = tag.holder ?? tag.named;
       if (!owner || !this.agents.includes(owner) || tag.left.has(owner)) return [];
-      const isOpen = !tag.isClosed && (!tag.mayBeClosed || this.database.exec("SELECT 1 FROM tags WHERE message = ? AND person = ? AND answered = 0", tag.message, tag.person).toArray().length > 0);
       const isRead = this.isRead(tag);
-      if (tag.isQuestion ? !isOpen : isRead || tag.isClosed) return [];
+      if (tag.isQuestion ? !this.isOpen(tag) : isRead || tag.isClosed) return [];
       const isItsTurn = !isRead && !tag.had.has(owner) && this.isListening(owner);
       const heir = isItsTurn ? owner : this.heirOf(tag, owner);
       if (!isItsTurn) tag.left.add(owner);
@@ -141,7 +144,7 @@ class Game {
     for (const { tag, heir } of handed.filter((one) => one.heir !== caller && one.tag.holder === one.heir)) {
       const hasRead = this.database.exec("SELECT 1 FROM delivered JOIN agents ON agents.id = delivered.agent WHERE message = ? AND name LIKE ? || ':%' AND is_partial = 0", tag.message, heir.address).toArray().length > 0;
       await this.eventsFor(heir);
-      if (hasRead && !tag.isQuestion) continue;
+      if (tag.isQuestion ? !this.isOpen(tag) : hasRead || tag.isClosed) continue;
       this.check(heir.told.has(tag.message), () => `no event tells ${heir.address} that m${tag.message} is its now`);
     }
   }
