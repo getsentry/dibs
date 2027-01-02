@@ -14,6 +14,8 @@ const SATURATION = 1.2;
 const LENGTH_PENALTY = 0.5;
 const BACKGROUND = 100;
 const LEAST = 8;
+const PART_WEIGHT = 0.5;
+const SHORTEST_PART = 4;
 const SHARE = 0.3;
 export const ENOUGH = 14;
 export const SURE = 18;
@@ -59,7 +61,14 @@ function termsOf({ text, also = "" }: Described): Map<string, Term> {
 
 const withoutParts = (words: string[]): string[] => words.filter((word) => !words.some((other) => other.length > word.length && /[^a-z]/i.test(other) && other.toLowerCase().split(/[^a-z0-9]+/).includes(word.toLowerCase())));
 
-export function relatedTo<Of>(wanted: Described, items: Of[], describe: (item: Of) => Described, enough = ENOUGH): Match<Of>[] {
+function partOf(key: string, terms: Map<string, Term>): Term | undefined {
+  if (key.length < SHORTEST_PART || key.startsWith("=")) return undefined;
+  for (const [longer, { word, weight }] of terms) if (longer.includes(key)) return { word, weight: weight * PART_WEIGHT };
+  return undefined;
+}
+
+export function relatedTo<Of>(wanted: Described, items: Of[], describe: (item: Of) => Described, enough = ENOUGH, { hasParts = false } = {}): Match<Of>[] {
+  const findIn = (terms: Map<string, Term>, key: string) => terms.get(key) ?? (hasParts ? partOf(key, terms) : undefined);
   const asked = [...termsOf(wanted)];
   const known = items.map((item) => {
     const terms = termsOf(describe(item));
@@ -67,7 +76,7 @@ export function relatedTo<Of>(wanted: Described, items: Of[], describe: (item: O
   });
   const usual = known.reduce((sum, { length }) => sum + length, 0) / (known.length || 1) || 1;
   const rarity = new Map(asked.map(([key]) => {
-    const uses = known.filter(({ terms }) => terms.has(key)).length;
+    const uses = known.filter(({ terms }) => findIn(terms, key)).length;
     return [key, Math.log(1 + (known.length + BACKGROUND - uses + 0.5) / (uses + 0.5))];
   }));
   const possible = asked.reduce((sum, [key, { weight }]) => sum + Math.min(1, weight) * rarity.get(key)!, 0);
@@ -75,7 +84,7 @@ export function relatedTo<Of>(wanted: Described, items: Of[], describe: (item: O
   return known
     .map(({ item, terms, length }) => {
       const shared = asked.flatMap(([key, { weight }]) => {
-        const found = terms.get(key);
+        const found = findIn(terms, key);
         if (!found) return [];
         const common = (found.weight * (SATURATION + 1)) / (found.weight + SATURATION * (1 - LENGTH_PENALTY + (LENGTH_PENALTY * length) / usual));
         return { word: found.word, score: Math.min(1, weight) * (key.startsWith("=") ? EXACT_WEIGHT : 1) * rarity.get(key)! * common };

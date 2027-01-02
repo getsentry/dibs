@@ -79,6 +79,8 @@ const MOST_SHOWN_MESSAGES = 50;
 const SHOWN_RECENT = 8;
 const LONGEST_RECENT = 400;
 const SHOWN_RELATED = 5;
+const SHOWN_FINISHED = 5;
+const LONGEST_FINISHED = 200;
 const RELATED_MS = 7 * DAY;
 const OPEN_MS = DAY;
 const EXPECTED_MS = 5 * MINUTE;
@@ -436,15 +438,17 @@ export class Board implements Core {
       const related = isWorking ? this.relatedTo(describeWork(agent), agent, { isNews: !isNew }) : [];
       this.deliverRelated(agent, related);
       const room = this.describeRoom(person.id, agent, related.flatMap(({ item }) => item.workers.map(({ id }) => id)));
+      const finished = isWorking && isNew ? this.describeFinished(agent, related) : "";
       const here = this.channelOf(agent);
       const missing = asked && !named ? ` There's no thread \`${oneLine(asked, 80)}\` here. Your work has its own, so you don't need one.` : "";
       return [
         `You're ${here.name === MAIN ? "" : `in #${here.name} `}on ${repository.name} as @${addressOf(agent.name)}, which reaches only you.${missing}${isWorking || note ? "" : " Say what you're doing with `doing`, so others know, and to see if it's related to theirs."}${note}`,
-        this.describeRelated(agent, related) || (isWorking && isNew && room ? "Nothing here looks related, going by the words. Someone may say it in other words, so read the list below too." : ""),
+        this.describeRelated(agent, related) || (isWorking && isNew && (room || finished) ? "No thread shares enough words with yours to be sure. Someone may still do the same or change what you need, in other words: read the lists below." : ""),
         cleared,
         news || "Your inbox: nothing new.",
         hasMoved && here.name !== MAIN ? this.describeEarlier(here, agent) : "",
         room || (related.length ? "" : "Nobody else works on anything here now."),
+        finished,
         this.describeRecent(agent),
       ];
     });
@@ -1983,6 +1987,26 @@ export class Board implements Core {
       .join("\n\n");
   }
 
+  private describeFinished(self: Agent, related: Match<Conversation>[]): string {
+    const done = this.sql
+      .exec<Message>(
+        `SELECT * FROM messages WHERE is_work = ${DONE} AND at > ?1 AND agent != ?2 AND thread NOT IN (SELECT value FROM json_each(?3))
+           AND NOT EXISTS (SELECT 1 FROM delivered WHERE agent = ?2 AND message = messages.id) ORDER BY id DESC LIMIT ?4`,
+        Date.now() - DAY,
+        self.id,
+        JSON.stringify(related.filter(({ item }) => !item.isMain).map(({ item }) => item.thread.id)),
+        MOST_FOUND,
+      )
+      .toArray()
+      .filter(({ id }) => !related.some(({ item }) => item.messages.some((message) => message.id === id)));
+    if (!done.length) return "";
+    const nearest = relatedTo(describeWork(self), done, ({ text }) => ({ text }), 0, { hasParts: true });
+    const shown = nearest.slice(0, SHOWN_FINISHED).map(({ item }) => item);
+    for (const { id } of shown) this.deliver(self.id, id, { isPartial: true });
+    const left = done.length - shown.length;
+    return `Finished in the last day, closest to yours first. It might not be merged yet:\n${shown.map((message) => `  ${this.nameOf(message.thread)} m${message.id} ${addressOf(message.name)}${this.guestMark(message.person)} finished, ${ago(message.at, Date.now())}: ${inline(message.text, LONGEST_FINISHED)}`).join("\n")}${left ? `\n  and ${left} more, which \`search\` finds` : ""}`;
+  }
+
   private describeRecent(self: Agent): string {
     const since = Math.max(0, self.listed_until);
     const recent = this.sql
@@ -2208,7 +2232,7 @@ export class Board implements Core {
   }
 
   private findWords(asked: string, also: string): string[] {
-    const ranked = relatedTo({ text: asked, also }, this.conversations(Date.now() - KEPT_MS), (one) => this.describeConversation(one), 0);
+    const ranked = relatedTo({ text: asked, also }, this.conversations(Date.now() - KEPT_MS), (one) => this.describeConversation(one), 0, { hasParts: true });
     const words = wordsOf(asked);
     const isExact = ({ item }: Match<Conversation>) => hasAll(words, `${item.thread.name} ${item.thread.title} ${item.messages.map(({ name, text }) => `${name} ${text}`).join(" ")}`);
     const best = ranked[0]?.score ?? 0;

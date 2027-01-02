@@ -53,13 +53,13 @@ it("suggests work that looks related, with why, and keeps quiet about the rest",
   expect(again).toContain("Welding the fuel tanks");
   await ada.call("check_in", { branch: "tail", doing: "Fuel tank leaks in the tail" });
   expect((await bob.call("check_in", { branch: "seals" })).text).toMatch(/Looks related[^\n]+\n  #t\d+ "Fuel tank leaks in the tail"/);
-  expect((await carol.call("check_in", { branch: "seats", doing: "Softer seats" })).text).toContain("Nothing here looks related");
+  expect((await carol.call("check_in", { branch: "seats", doing: "Softer seats" })).text).toContain("No thread shares enough words with yours");
 });
 
 it("doesn't call a long description related for a few words that everyone uses", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks in src/hull/tank.ts so the new ones hold more, each with its own valve, on main before the launch", touches: ["src/hull/tank.ts", "src/hull/valve.ts"] });
   const { text } = await bob.call("check_in", { branch: "seats", doing: "Softer seats in src/cabin/seat.ts for the crew, each with its own color, and a new page on the site that shows them, on main this week", touches: ["src/cabin/seat.ts", "site/seats.ts"] });
-  expect(text).toContain("Nothing here looks related");
+  expect(text).toContain("No thread shares enough words with yours");
 });
 
 it("lets an agent do the job that its person's other agent handed out", async () => {
@@ -184,6 +184,23 @@ it("suggests a channel or finished work that looks related, also to who posts", 
   const { text } = await bob.call("post_message", { branch: "pumps", text: "The hatch window whistles" });
   expect(text).toMatch(/^Sent in #t\d+ "A new fuel pump"\./);
   expect(text).toMatch(/Looks related[^\n]+\n  #t\d+ "Sealing the hatch window", ada, just now\. m\d+ ada finished, just now: "Done, on main"\. In common: hatch, window/);
+});
+
+it("shows once what was finished lately, closest first, also if it isn't related", async () => {
+  await ada.call("check_in", { branch: "valves", doing: "Painting the valves" });
+  await ada.call("check_out", { branch: "valves", result: "Valves are red now, on branch valves" });
+  await ada.call("check_in", { branch: "ladder", doing: "Ladder for the hatch" });
+  await ada.call("check_out", { branch: "ladder", result: "The ladder folds, and its hinge moved to the hatch frame" });
+  const { text } = await bob.call("check_in", { branch: "door", doing: "Quieter hinge" });
+  expect(text).toMatch(/Finished in the last day, closest to yours first[^\n]+\n  #t\d+ m\d+ ada finished, just now: "The ladder folds[^\n]+\n  #t\d+ m\d+ ada finished, just now: "Valves are red/);
+  expect((await bob.call("check_in", { branch: "door", doing: "Quieter hinge on the door" })).text).not.toContain("Finished in the last day");
+});
+
+it("finds a part of a longer name, also with other words", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Rewriting loadFuelpumpSettings" });
+  await ada.call("check_in", { branch: "seats", doing: "Softer seats for the crew" });
+  expect((await bob.call("search", { query: "pump" })).text).toContain("loadFuelpumpSettings");
+  expect((await bob.call("search", { query: "pump pressure config seats" })).text).toContain("loadFuelpumpSettings");
 });
 
 it("takes an agent off the list when it checks out, and tells everyone what came of it", async () => {
