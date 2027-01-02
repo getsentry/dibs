@@ -45,6 +45,9 @@ const LONGEST_OVERVIEWED = 600;
 const MOST_LISTED_MESSAGES = 100;
 const LONGEST_MESSAGE = 20_000;
 const LONGEST_TITLE = 120;
+// The events extension asks for small payloads, "enough to identify and triage the event, and not the full content", but gives no number.
+// Nearly every message on a board is shorter than this, so it arrives whole. A longer one says how to read the rest.
+const LONGEST_SENT = 1_000;
 const LONGEST_DOING = 500;
 const LONGEST_RESULT = 2_000;
 const LONGEST_TOUCHED = 200;
@@ -160,7 +163,7 @@ export type Found = { login: string; repository: string; messages: ListedMessage
 type HandedOver = { id: number; message: number; was: number; asked: number | null };
 type News = { message: number; handover?: HandedOver; before: Place; place: Place };
 
-export type Arrived = { id: number; thread: number; kind: "question" | "message"; at: number; agent?: string; branch?: string; handover?: number; wasFor?: string; before: Place };
+export type Arrived = { id: number; thread: number; kind: "question" | "message"; at: number; from: string; isGuest: boolean; title: string; text: string; agent?: string; branch?: string; handover?: number; wasFor?: string; before: Place };
 export type Received = { board: number; repository: string; messages: Arrived[]; cursor: string; hasMore: boolean; isTruncated: boolean; nextPollMs: number };
 
 export type Waiting = { agent: number; after: number; receipt: string; history: string };
@@ -949,14 +952,15 @@ export class Board implements Core {
     return this.messageWith(message).map((one) => ({ ...this.describeArrived(one, person, handover && !readers.length ? undefined : readers), ...more }));
   }
 
-  private describeArrived({ id, thread, text, at }: Message, person: number, readers: Agent[] | undefined): Omit<Arrived, "before"> {
-    if (!readers) return { id, thread, kind: asksBack(text) ? "question" : "message", at };
+  private describeArrived({ id, thread, name, person: writer, text, at }: Message, person: number, readers: Agent[] | undefined): Omit<Arrived, "before"> {
+    const said = { id, thread, kind: asksBack(text) ? ("question" as const) : ("message" as const), at, from: addressOf(name), isGuest: this.guestMark(writer) !== "", title: this.plainTitleOf(thread), text: cut({ id, text }, LONGEST_SENT) };
+    if (!readers) return said;
     const holds = (reader: Agent) => this.unread(reader, id - 1).some((one) => one.id === id);
     const asked = this.sql.exec<Agent>("SELECT agents.* FROM tags JOIN agents ON agents.id = coalesce(tags.agent, tags.picked) WHERE tags.message = ? AND tags.person = ?", id, person).toArray()[0];
     const picked = () => this.sql.exec<{ picked: number | null }>("SELECT picked FROM tags WHERE message = ? AND person = ? AND picked IS NOT NULL", id, person).toArray()[0]?.picked;
     const named = () => [picked(), asked?.id].map((wanted) => readers.find((reader) => reader.id === wanted)).find(Boolean);
     const agent = readers.length > 1 ? (readers.find(holds) ?? named() ?? readers[0]) : (readers[0] ?? asked);
-    return { id, thread, kind: asksBack(text) ? "question" : "message", at, ...(agent ? { agent: addressOf(agent.name), branch: agent.branch } : {}) };
+    return { ...said, ...(agent ? { agent: addressOf(agent.name), branch: agent.branch } : {}) };
   }
 
   private unreadByAll(person: number, after: number): number[] {
@@ -1959,8 +1963,12 @@ export class Board implements Core {
   }
 
   private titleOfThread(thread: number): string {
+    return inline(this.plainTitleOf(thread), LONGEST_TITLE);
+  }
+
+  private plainTitleOf(thread: number): string {
     const [{ title } = { title: "" }] = this.sql.exec<Thread>("SELECT * FROM threads WHERE id = ?", thread).toArray();
-    return inline(titleOf({ title, opening: this.messagesFrom(thread, 1)[0]?.text ?? "" }), LONGEST_TITLE);
+    return titleOf({ title, opening: this.messagesFrom(thread, 1)[0]?.text ?? "" });
   }
 
   private nameOf(thread: number): string {
@@ -2285,7 +2293,7 @@ const isCoordinatorOf = (one: Agent, { person }: Agent) => one.person === person
 const whoseAgent = (one: Agent, self: Agent) => one.person === self.person && (isCoordinator(one) ? "your person's coordinator" : "your person's other agent");
 const isBefore = (one: Agent, other: Agent) => one.began_at < other.began_at || (one.began_at === other.began_at && one.id < other.id);
 const count = (total: number, what: string) => `${total} ${what}${total === 1 ? "" : "s"}`;
-const cut = ({ id, text }: Message, most: number) => (text.length > most ? `${shorten(text, most)}\n(\`read_channel\` m${id} has the rest)` : text);
+const cut = ({ id, text }: Pick<Message, "id" | "text">, most: number) => (text.length > most ? `${shorten(text, most)}\n(\`read_channel\` m${id} has the rest)` : text);
 const headingOf = (text: string) => oneLine(text.split("\n").find((line) => line.trim()) ?? "", 80);
 const titleOf = ({ title, opening }: { title: string; opening: string }) => title || headingOf(opening);
 const wordsOf = (text: string) => text.toLowerCase().split(/\s+/).filter((word) => word.length > 1).slice(0, 8);

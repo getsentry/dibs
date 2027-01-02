@@ -33,7 +33,7 @@ it("keeps nothing in memory for a subscription once it was answered, or its even
     keepSubscription: async (_: Person, __: string, kept: unknown) => ((record = kept), false),
     removeSubscription: async () => true,
     leaseEvents: async () => ({ leased: left-- > 0 ? [{ id: record.id, person }] : [], nextAt: null }),
-    takeEvents: async () => ({ record, repository: "acme/rocket", messages: [{ id: 3, thread: 1, kind: "question", at: 0 }], until: { message: 4, handover: 0 } }),
+    takeEvents: async () => ({ record, repository: "acme/rocket", messages: [{ id: 3, thread: 1, kind: "question", from: "bob/knuckles", isGuest: false, title: "Softer seats", text: "Is the valve yours?", at: 0 }], until: { message: 4, handover: 0 } }),
     settleEvents: async (...values: unknown[]) => void settled.push(values),
   };
   const env = {

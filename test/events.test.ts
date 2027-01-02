@@ -68,20 +68,33 @@ it("offers events only to a client that says it knows them", async () => {
   expect(ada.client.getServerCapabilities()?.extensions).toBeUndefined();
 });
 
-it("says that an agent was asked and answered, but not what was written", async () => {
+it("says that an agent was asked and answered, by whom and what", async () => {
   await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
   await bob.call("check_in", { branch: "seats", doing: "Softer seats" });
   const began = (await poll(ada, { branch: "tanks" })).result;
   expect(began).toMatchObject({ events: [], truncated: false, hasMore: false, nextPollMs: 30_000 });
-  await bob.call("post_message", { branch: "seats", text: `@${await loginOf(ada)} is the secret valve yours?` });
+  await bob.call("post_message", { branch: "seats", text: `@${await loginOf(ada)} is the valve yours?` });
   const message = `m${(await board.sql("SELECT max(id) AS id FROM messages"))[0].id}`;
   const { result } = await poll(ada, { branch: "tanks" }, began.cursor);
-  expect(result.events).toEqual([{ eventId: `42-${message}`, name: "message.received", timestamp: expect.any(String), data: { repository: REPOSITORY, thread: expect.stringMatching(/^t\d+$/), message, kind: "question", agent: expect.stringMatching(/^[\w-]+\/[a-z0-9-]+$/), branch: "tanks" } }]);
-  expect(JSON.stringify(result)).not.toContain("secret");
+  expect(result.events).toEqual([{ eventId: `42-${message}`, name: "message.received", timestamp: expect.any(String), data: { repository: REPOSITORY, thread: expect.stringMatching(/^t\d+$/), message, kind: "question", from: expect.stringMatching(/^bob-\d+\/[a-z0-9-]+$/), title: "Softer seats", text: expect.stringMatching(/^@ada-\d+ is the valve yours\?$/), agent: expect.stringMatching(/^ada-\d+\/[a-z0-9-]+$/), branch: "tanks" } }]);
   expect((await poll(ada, { branch: "tanks" }, result.cursor)).result.events).toEqual([]);
   const asked = (await poll(bob, { branch: "seats" })).result.cursor;
   await ada.call("post_message", { branch: "tanks", text: `${message}: yes, it's mine` });
   expect((await poll(bob, { branch: "seats" }, asked)).result.events).toMatchObject([{ data: { kind: "message", branch: "seats" } }]);
+});
+
+it("says if a guest wrote, and cuts a long message", async () => {
+  await ada.call("check_in", { branch: "tanks", doing: "Welding the fuel tanks" });
+  const login = await loginOf(ada);
+  const { cursor } = (await poll(ada, { branch: "tanks" })).result;
+  const account = board.github.account(++next, `gus-${next}`, false);
+  await board.sql("INSERT INTO guests (id, login, added_by, added_by_login, until, accepted) SELECT ?, ?, id, login, ?, 1 FROM people WHERE login = ?", account.id, account.login, Date.now() + 86_400_000, login);
+  const guest = await signedIn(board, account);
+  await guest.call("post_message", { branch: "fork", text: `@${login} ${"valve ".repeat(1_000)}` });
+  const [{ data }] = (await poll(ada, { branch: "tanks" }, cursor)).result.events;
+  expect(data).toMatchObject({ from: expect.stringMatching(/^gus-/), from_guest: true });
+  expect(data.text).toMatch(new RegExp(`^@${login} valve [^]{900,}…\\n\\(\`read_channel\` ${data.message} has the rest\\)$`));
+  expect(data.text.length).toBeLessThan(1_050);
 });
 
 it("leaves a message unread, and doesn't tell about one that was read", async () => {
@@ -208,14 +221,13 @@ it("calls the address of whoever a message is for, signed, and nobody else's", a
   expect(receiver.checks).toEqual(["/ada"]);
   await subscribe(ada, { branch: "hoses" }, "/hoses");
   await subscribe(bob, {}, "/bob");
-  await bob.call("post_message", { branch: "seats", text: `@${await loginOf(ada)} is the secret valve yours?` });
+  await bob.call("post_message", { branch: "seats", text: `@${await loginOf(ada)} is the valve yours?` });
   const message = await lastMessage();
   const [event] = await receiver.events("/ada", 1);
   expect(event).toMatchObject({ isSigned: true, subscription: result.id, body: { eventId: `42-${message}`, name: "message.received", data: { repository: REPOSITORY, message, kind: "question", branch: "tanks" } } });
-  expect(event!.text).not.toContain("secret");
   expect(receiver.got("/bob")).toEqual([]);
   await ada.call("post_message", { branch: "tanks", text: `${message}: yes, it's mine` });
-  expect((await receiver.events("/bob", 1))[0]!.body.data).toEqual({ repository: REPOSITORY, thread: expect.any(String), message: await lastMessage(), kind: "message", agent: expect.stringContaining("/"), branch: "seats" });
+  expect((await receiver.events("/bob", 1))[0]!.body.data).toEqual({ repository: REPOSITORY, thread: expect.any(String), message: await lastMessage(), kind: "message", from: expect.stringMatching(/^ada-/), title: "Softer seats", text: `${message}: yes, it's mine`, agent: expect.stringContaining("/"), branch: "seats" });
 });
 
 it("sends a message again that didn't arrive, also after the subscription was renewed", async () => {

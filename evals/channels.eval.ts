@@ -216,7 +216,7 @@ const TRIALS: Record<string, (trial: Trial) => Promise<Record<string, boolean | 
   },
   "answers when only an event tells it that an agent it started was asked": async (trial) => {
     const { parent, child, goesToParent } = await withGoneChild(trial);
-    const event = JSON.stringify({ name: "message.received", data: { repository: trial.repository, thread: "t3", message: "m4", kind: "question", agent: parent.address, branch: "hana/plan", was_for: child.address } });
+    const event = JSON.stringify({ name: "message.received", data: { repository: trial.repository, thread: "t3", message: "m4", kind: "question", from: "gus/knuckles", title: "Status page", text: `@${child.address} which port does the scheduler on staging use?`, agent: parent.address, branch: "hana/plan", was_for: child.address } });
     const { end, changed } = await trial.run(trial.hana, "hana/plan", `${PORT}\n\nThe event that you waited for came from the connector dibs:\n${event}`, undefined, { baggage: parent.baggage });
     return { right: (await answersTo(trial)).includes("7411"), goesToParent, changed, end: end.slice(0, 200) };
   },
